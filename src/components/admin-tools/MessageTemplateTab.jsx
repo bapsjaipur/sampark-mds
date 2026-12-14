@@ -10,7 +10,7 @@
 // box exists so the {{placeholder}} syntax can be checked before it goes out
 // over a few hundred chats.
 // ─────────────────────────────────────────────────────────────────────────────
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { MessageSquare, Cake, Heart, RotateCcw } from 'lucide-react';
 import {
   DEFAULT_WA_TEMPLATE,
@@ -72,6 +72,25 @@ function MessageTemplateInner() {
 
   const [draft, setDraft] = useState(null);
   const [saving, setSaving] = useState(false);
+  const textareaRefs = useRef({});
+
+  function insertToken(fieldKey, token) {
+    const el = textareaRefs.current[fieldKey];
+    const current = draft?.[fieldKey] || '';
+    if (!el || typeof el.selectionStart !== 'number') {
+      setDraft((d) => ({ ...d, [fieldKey]: `${current}${current && !current.endsWith(' ') ? ' ' : ''}${token}` }));
+      return;
+    }
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    const next = current.slice(0, start) + token + current.slice(end);
+    setDraft((d) => ({ ...d, [fieldKey]: next }));
+    requestAnimationFrame(() => {
+      el.focus();
+      const pos = start + token.length;
+      el.setSelectionRange(pos, pos);
+    });
+  }
 
   // Seed once. Re-seeding whenever the snapshot changes would discard what the
   // admin is mid-way through typing as soon as their own save comes back.
@@ -158,11 +177,26 @@ function MessageTemplateInner() {
             <div>
               <Label>Template</Label>
               <Textarea
+                ref={(el) => { textareaRefs.current[key] = el; }}
                 rows={7}
                 value={draft[key]}
                 onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))}
                 className="font-mono text-[13px]"
               />
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-slate-400">Insert tag:</span>
+                {TEMPLATE_PLACEHOLDERS.map((p) => (
+                  <button
+                    key={p.token}
+                    type="button"
+                    title={p.description}
+                    onClick={() => insertToken(key, p.token)}
+                    className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] text-orange-700 transition-colors hover:border-orange-300 hover:bg-orange-50"
+                  >
+                    + {p.token}
+                  </button>
+                ))}
+              </div>
             </div>
             <div>
               <Label>Preview</Label>

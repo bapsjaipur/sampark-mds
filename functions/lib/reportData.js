@@ -572,7 +572,15 @@ async function buildBirthdayData({ now = new Date(), templates = {} } = {}) {
     }
   }
 
-  return { dateKey: day.dateKey, dateLabel: day.label, monthDay: day.monthDay, birthdays, anniversaries };
+  return {
+    dateKey: day.dateKey,
+    dateLabel: day.label,
+    monthDay: day.monthDay,
+    birthdays,
+    anniversaries,
+    birthdayTemplate: bTemplate,
+    anniversaryTemplate: aTemplate,
+  };
 }
 
 /** settings/messageTemplate, defaults applied. */

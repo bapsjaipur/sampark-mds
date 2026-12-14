@@ -16,6 +16,8 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
+const { buildWhatsAppUrl } = require('./wa');
+
 const ORANGE = '#ea580c';
 const SLATE = '#0f172a';
 const MUTED = '#64748b';
@@ -120,6 +122,38 @@ function table(headers, rows) {
  */
 function buildDailyReport(stats, opts = {}) {
   const solo = opts.forVolunteer || null;
+  // When rendering a per-volunteer birthday email, rebuild each row's WhatsApp
+  // link with that volunteer's own name so {{volunteer}} in the template fills in.
+  if (solo && solo.name) {
+    if (data.birthdayTemplate) {
+      data = {
+        ...data,
+        birthdays: (data.birthdays || []).map((p) => ({
+          ...p,
+          waUrl: buildWhatsAppUrl({
+            mobile: p.mobile,
+            template: data.birthdayTemplate,
+            contact: p,
+            extra: { age: p.age, volunteerName: solo.name },
+          }),
+        })),
+      };
+    }
+    if (data.anniversaryTemplate) {
+      data = {
+        ...data,
+        anniversaries: (data.anniversaries || []).map((p) => ({
+          ...p,
+          waUrl: buildWhatsAppUrl({
+            mobile: p.mobile,
+            template: data.anniversaryTemplate,
+            contact: p,
+            extra: { years: p.years, volunteerName: solo.name },
+          }),
+        })),
+      };
+    }
+  }
   // PHASE 52 — the mandal-scoped copy. Keep only the volunteers whose own
   // mandal(s) (perVolunteer row `_mandals`, set by the caller) overlap the
   // recipient's, and recompute the tiles/totals from that subset so a Yuvak head
@@ -232,6 +266,38 @@ function buildDailyReport(stats, opts = {}) {
  */
 function buildPostSabhaReport(report, opts = {}) {
   const solo = opts.forVolunteer || null;
+  // When rendering a per-volunteer birthday email, rebuild each row's WhatsApp
+  // link with that volunteer's own name so {{volunteer}} in the template fills in.
+  if (solo && solo.name) {
+    if (data.birthdayTemplate) {
+      data = {
+        ...data,
+        birthdays: (data.birthdays || []).map((p) => ({
+          ...p,
+          waUrl: buildWhatsAppUrl({
+            mobile: p.mobile,
+            template: data.birthdayTemplate,
+            contact: p,
+            extra: { age: p.age, volunteerName: solo.name },
+          }),
+        })),
+      };
+    }
+    if (data.anniversaryTemplate) {
+      data = {
+        ...data,
+        anniversaries: (data.anniversaries || []).map((p) => ({
+          ...p,
+          waUrl: buildWhatsAppUrl({
+            mobile: p.mobile,
+            template: data.anniversaryTemplate,
+            contact: p,
+            extra: { years: p.years, volunteerName: solo.name },
+          }),
+        })),
+      };
+    }
+  }
   const heading = `${report.event.title} — attendance`;
   const parts = [];
 
@@ -463,6 +529,38 @@ function waButton(url, label) {
  */
 function buildBirthdayReport(data, opts = {}) {
   const solo = opts.forVolunteer || null;
+  // When rendering a per-volunteer birthday email, rebuild each row's WhatsApp
+  // link with that volunteer's own name so {{volunteer}} in the template fills in.
+  if (solo && solo.name) {
+    if (data.birthdayTemplate) {
+      data = {
+        ...data,
+        birthdays: (data.birthdays || []).map((p) => ({
+          ...p,
+          waUrl: buildWhatsAppUrl({
+            mobile: p.mobile,
+            template: data.birthdayTemplate,
+            contact: p,
+            extra: { age: p.age, volunteerName: solo.name },
+          }),
+        })),
+      };
+    }
+    if (data.anniversaryTemplate) {
+      data = {
+        ...data,
+        anniversaries: (data.anniversaries || []).map((p) => ({
+          ...p,
+          waUrl: buildWhatsAppUrl({
+            mobile: p.mobile,
+            template: data.anniversaryTemplate,
+            contact: p,
+            extra: { years: p.years, volunteerName: solo.name },
+          }),
+        })),
+      };
+    }
+  }
   // Phase 50 — the Santo copy: the same report, narrowed to KARYEKARS in the
   // Santo's own mandal(s), with wording that says so. { name, mandals: [] }.
   const santo = opts.forSanto || null;
@@ -651,6 +749,38 @@ function lastHeldLabel(row, fmt) {
  */
 function buildSabhaCoverageReport(data, opts = {}) {
   const solo = opts.forVolunteer || null;
+  // When rendering a per-volunteer birthday email, rebuild each row's WhatsApp
+  // link with that volunteer's own name so {{volunteer}} in the template fills in.
+  if (solo && solo.name) {
+    if (data.birthdayTemplate) {
+      data = {
+        ...data,
+        birthdays: (data.birthdays || []).map((p) => ({
+          ...p,
+          waUrl: buildWhatsAppUrl({
+            mobile: p.mobile,
+            template: data.birthdayTemplate,
+            contact: p,
+            extra: { age: p.age, volunteerName: solo.name },
+          }),
+        })),
+      };
+    }
+    if (data.anniversaryTemplate) {
+      data = {
+        ...data,
+        anniversaries: (data.anniversaries || []).map((p) => ({
+          ...p,
+          waUrl: buildWhatsAppUrl({
+            mobile: p.mobile,
+            template: data.anniversaryTemplate,
+            contact: p,
+            extra: { years: p.years, volunteerName: solo.name },
+          }),
+        })),
+      };
+    }
+  }
   const fmt = opts.formatDate || ((d) => String(d || '—'));
   const rows = data.rows || [];
   const followUps = rows.filter((r) => r.needsFollowUp);
