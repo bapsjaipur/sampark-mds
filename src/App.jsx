@@ -22,33 +22,53 @@ import { getRoleView, canRunStandardPromotion } from "./lib/roleView";
 import RequireRoute from "./components/RequireRoute";
 import AppLayout, { RequireAuth } from "./components/AppLayout";
 
+// Auto-reload once when a stale browser tab tries to load a Vite chunk that
+// was replaced by a newer Vercel deployment.
+function lazyRetry(factory) {
+  return lazy(() =>
+    factory().catch((err) => {
+      const msg = String(err?.message || '');
+      const isChunkError = msg.includes('Failed to fetch dynamically imported module')
+        || msg.includes('Importing a module script failed')
+        || msg.includes('error loading dynamically imported module');
+      const key = 'mds_chunk_reload';
+      if (isChunkError && typeof window !== 'undefined' && !sessionStorage.getItem(key)) {
+        sessionStorage.setItem(key, '1');
+        window.location.reload();
+        return new Promise(() => {});
+      }
+      throw err;
+    }),
+  );
+}
+
 // Lazy pages — each becomes its own chunk. The three admin managers export a
 // default alongside their named export, so the plain import() form resolves them.
-const LoginPage = lazy(() => import("./pages/LoginPage"));
-const HomePage = lazy(() => import("./pages/HomePage"));
-const PrivacyPolicyPage = lazy(() => import("./pages/legal/PrivacyPolicyPage"));
-const TermsPage = lazy(() => import("./pages/legal/TermsPage"));
-const HouseholdsPage = lazy(() => import("./pages/HouseholdsPage"));
-const HouseholdDetailPage = lazy(() => import("./pages/HouseholdDetailPage"));
-const ContactsPage = lazy(() => import("./pages/ContactsPage"));
-const EventsPage = lazy(() => import("./pages/EventsPage"));
-const CallingFlowPage = lazy(() => import("./pages/CallingFlowPage"));
-const AdminDashboardPage = lazy(() => import("./pages/AdminDashboardPage"));
-const BatchesPage = lazy(() => import("./pages/BatchesPage"));
-const RolesManager = lazy(() => import("./admin/RolesManager"));
-const VolunteerEditor = lazy(() => import("./admin/VolunteerEditor"));
-const AreasMandalsManager = lazy(() => import("./admin/AreasMandalsManager"));
-const AdminToolsPage = lazy(() => import("./pages/AdminToolsPage"));
-const RemindersDashboard = lazy(() => import("./components/reminders/RemindersDashboard"));
-const IndividualDetailPage = lazy(() => import("./pages/IndividualDetailPage"));
-const PadhramaniPage = lazy(() => import("./pages/PadhramaniPage"));
-const SantoSchedulePage = lazy(() => import("./pages/SantoSchedulePage"));
-const MyContactsPage = lazy(() => import("./pages/MyContactsPage"));
-const ProfilePage = lazy(() => import("./pages/ProfilePage"));
-const BalMandalDashboard = lazy(() => import("./pages/BalMandalDashboard"));
-const StandardPromotionPage = lazy(() => import("./pages/StandardPromotionPage"));
-const NotificationsPage = lazy(() => import("./pages/NotificationsPage"));
-const NotFoundPage = lazy(() => import("./pages/NotFoundPage"));
+const LoginPage = lazyRetry(() => import("./pages/LoginPage"));
+const HomePage = lazyRetry(() => import("./pages/HomePage"));
+const PrivacyPolicyPage = lazyRetry(() => import("./pages/legal/PrivacyPolicyPage"));
+const TermsPage = lazyRetry(() => import("./pages/legal/TermsPage"));
+const HouseholdsPage = lazyRetry(() => import("./pages/HouseholdsPage"));
+const HouseholdDetailPage = lazyRetry(() => import("./pages/HouseholdDetailPage"));
+const ContactsPage = lazyRetry(() => import("./pages/ContactsPage"));
+const EventsPage = lazyRetry(() => import("./pages/EventsPage"));
+const CallingFlowPage = lazyRetry(() => import("./pages/CallingFlowPage"));
+const AdminDashboardPage = lazyRetry(() => import("./pages/AdminDashboardPage"));
+const BatchesPage = lazyRetry(() => import("./pages/BatchesPage"));
+const RolesManager = lazyRetry(() => import("./admin/RolesManager"));
+const VolunteerEditor = lazyRetry(() => import("./admin/VolunteerEditor"));
+const AreasMandalsManager = lazyRetry(() => import("./admin/AreasMandalsManager"));
+const AdminToolsPage = lazyRetry(() => import("./pages/AdminToolsPage"));
+const RemindersDashboard = lazyRetry(() => import("./components/reminders/RemindersDashboard"));
+const IndividualDetailPage = lazyRetry(() => import("./pages/IndividualDetailPage"));
+const PadhramaniPage = lazyRetry(() => import("./pages/PadhramaniPage"));
+const SantoSchedulePage = lazyRetry(() => import("./pages/SantoSchedulePage"));
+const MyContactsPage = lazyRetry(() => import("./pages/MyContactsPage"));
+const ProfilePage = lazyRetry(() => import("./pages/ProfilePage"));
+const BalMandalDashboard = lazyRetry(() => import("./pages/BalMandalDashboard"));
+const StandardPromotionPage = lazyRetry(() => import("./pages/StandardPromotionPage"));
+const NotificationsPage = lazyRetry(() => import("./pages/NotificationsPage"));
+const NotFoundPage = lazyRetry(() => import("./pages/NotFoundPage"));
 
 // Public routes render before AppLayout (and its Suspense) exist, so they need a
 // boundary of their own. Full-screen because there is no shell to keep visible.
@@ -94,6 +114,9 @@ function TitleManager() {
 }
 
 export default function App() {
+  useEffect(() => {
+    try { sessionStorage.removeItem('mds_chunk_reload'); } catch {}
+  }, []);
   return (
     <AuthProvider>
       <ToastProvider>
