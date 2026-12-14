@@ -134,7 +134,7 @@ function buildDailyReport(stats, opts = {}) {
             mobile: p.mobile,
             template: data.birthdayTemplate,
             contact: p,
-            extra: { age: p.age, volunteerName: solo.name },
+            extra: { age: p.age, mandalGender: p.mandalGender, volunteerName: solo.name },
           }),
         })),
       };
@@ -148,7 +148,7 @@ function buildDailyReport(stats, opts = {}) {
             mobile: p.mobile,
             template: data.anniversaryTemplate,
             contact: p,
-            extra: { years: p.years, volunteerName: solo.name },
+            extra: { years: p.years, mandalGender: p.mandalGender, volunteerName: solo.name },
           }),
         })),
       };
@@ -278,7 +278,7 @@ function buildPostSabhaReport(report, opts = {}) {
             mobile: p.mobile,
             template: data.birthdayTemplate,
             contact: p,
-            extra: { age: p.age, volunteerName: solo.name },
+            extra: { age: p.age, mandalGender: p.mandalGender, volunteerName: solo.name },
           }),
         })),
       };
@@ -292,7 +292,7 @@ function buildPostSabhaReport(report, opts = {}) {
             mobile: p.mobile,
             template: data.anniversaryTemplate,
             contact: p,
-            extra: { years: p.years, volunteerName: solo.name },
+            extra: { years: p.years, mandalGender: p.mandalGender, volunteerName: solo.name },
           }),
         })),
       };
@@ -541,7 +541,7 @@ function buildBirthdayReport(data, opts = {}) {
             mobile: p.mobile,
             template: data.birthdayTemplate,
             contact: p,
-            extra: { age: p.age, volunteerName: solo.name },
+            extra: { age: p.age, mandalGender: p.mandalGender, volunteerName: solo.name },
           }),
         })),
       };
@@ -555,7 +555,7 @@ function buildBirthdayReport(data, opts = {}) {
             mobile: p.mobile,
             template: data.anniversaryTemplate,
             contact: p,
-            extra: { years: p.years, volunteerName: solo.name },
+            extra: { years: p.years, mandalGender: p.mandalGender, volunteerName: solo.name },
           }),
         })),
       };
@@ -761,7 +761,7 @@ function buildSabhaCoverageReport(data, opts = {}) {
             mobile: p.mobile,
             template: data.birthdayTemplate,
             contact: p,
-            extra: { age: p.age, volunteerName: solo.name },
+            extra: { age: p.age, mandalGender: p.mandalGender, volunteerName: solo.name },
           }),
         })),
       };
@@ -775,7 +775,7 @@ function buildSabhaCoverageReport(data, opts = {}) {
             mobile: p.mobile,
             template: data.anniversaryTemplate,
             contact: p,
-            extra: { years: p.years, volunteerName: solo.name },
+            extra: { years: p.years, mandalGender: p.mandalGender, volunteerName: solo.name },
           }),
         })),
       };
