@@ -17,7 +17,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { collection, doc, getDoc, onSnapshot, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { Link } from 'react-router-dom';
-import { X, KeyRound, Clock, Trash2, Check, Eye, AlertTriangle, ShieldAlert, Search, Users, Wifi, Download, FileText, UserPlus, Smartphone, Link2, ExternalLink, ChevronLeft, ChevronRight } from 'lucide-react';
+import { X, KeyRound, Clock, Trash2, Check, Eye, AlertTriangle, ShieldAlert, Search, Users, Wifi, Download, FileText, UserPlus, Smartphone, Link2, ExternalLink, ChevronLeft, ChevronRight, Mail } from 'lucide-react';
 import { auth, db } from '../lib/firebase';
 import { RequirePermission } from '../components/RequirePermission';
 import { useAreasAndMandals } from '../hooks/useAreasAndMandals';
@@ -37,6 +37,7 @@ import { isBalMandalProgram } from '../constants/balMandalConfig';
 import { expandLegacyPermissions, isLegacyRole } from '../constants/permissions';
 import { buildVolunteerRows, computeVolunteerStats, exportVolunteerCsv, exportVolunteerPdf } from '../lib/volunteerExports';
 import PasswordApprovals, { usePasswordApprovals } from '../components/volunteers/PasswordApprovals';
+import VolunteerEmailPreferences from '../components/volunteers/VolunteerEmailPreferences';
 import { cn } from '../lib/cn';
 
 function formatLastLogin(ts) {
@@ -903,7 +904,7 @@ function VolunteerEditorInner() {
       usage: p.usage ?? v.usage,
     };
   }), [rawVolunteers, presenceById]);
-  const { permissions, scope } = useAuth();
+  const { permissions, scope, volunteer: currentVolunteer } = useAuth();
   const isGlobalUserManager = permissions.includes('manage_users');
   // PHASE 41 — no `canApprove` gate any more. The callable returns only the rows
   // this caller outranks, so a scoped Sanchalak on this screen sees their own
@@ -952,6 +953,7 @@ function VolunteerEditorInner() {
     return all.filter((m) => scope.mandals.includes(m));
   }, [mandals, scopeRestricted, scope]);
   const [selectedId, setSelectedId] = useState(null);
+  const [activeTab, setActiveTab] = useState('roster'); // 'roster' | 'emails'
   const [draft, setDraft] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
@@ -1410,6 +1412,46 @@ function VolunteerEditorInner() {
         </div>
       </div>
 
+      {/* Sub-tabs: Roster vs Email Preferences */}
+      <div className="mb-4 flex items-center gap-1 border-b border-slate-200">
+        <button
+          type="button"
+          onClick={() => setActiveTab('roster')}
+          className={cn(
+            'inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium transition-colors',
+            activeTab === 'roster'
+              ? 'border-orange-500 text-orange-600'
+              : 'border-transparent text-slate-500 hover:text-slate-700',
+          )}
+        >
+          <Users className="h-4 w-4" />
+          Roster &amp; Access
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('emails')}
+          className={cn(
+            'inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium transition-colors',
+            activeTab === 'emails'
+              ? 'border-orange-500 text-orange-600'
+              : 'border-transparent text-slate-500 hover:text-slate-700',
+          )}
+        >
+          <Mail className="h-4 w-4" />
+          Access &amp; Email Controls
+        </button>
+      </div>
+
+      {activeTab === 'emails' ? (
+        <VolunteerEmailPreferences
+          volunteers={volunteers}
+          rolesById={rolesById}
+          currentVolunteerId={currentVolunteer?.id}
+          onNotice={setNotice}
+          onError={setError}
+        />
+      ) : (
+      <>
       {/* The numbers are the filter. See the note on VIEWS. */}
       <div className="mb-4 grid grid-cols-3 gap-2 sm:grid-cols-5">
         {VIEWS.map((v) => (
@@ -1821,6 +1863,9 @@ function VolunteerEditorInner() {
           </div>
         )}
       </div>
+      </div>
+      </>
+      )}
 
       {resetTarget && (
         // Closing refreshes the approvals card: resetVolunteerPassword closes any
@@ -1845,7 +1890,6 @@ function VolunteerEditorInner() {
           </Button>
         </div>
       </Modal>
-      </div>
     </div>
   );
 }

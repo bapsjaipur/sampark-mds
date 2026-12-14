@@ -242,9 +242,25 @@ async function annotateVolunteers({ requireDeliverableEmail } = {}) {
       // volunteer-birthday report uses it to tell which of today's birthday
       // contacts are actually karyekars. Already on the document — no extra read.
       linkedIndividualId: v.linkedIndividualId || null,
+      // Per-email-type opt-outs (birthday, daily, postSabha, sabhaDigest).
+      // Missing/true means enabled (backward-compatible default ON).
+      reportEmailEnabled: v.reportEmailEnabled !== false,
+      emailPrefs: v.emailPrefs && typeof v.emailPrefs === 'object' ? v.emailPrefs : {},
     });
   });
   return out;
+}
+
+/**
+ * Returns true if this volunteer should receive a specific automated email type
+ * ('birthday' | 'daily' | 'postSabha' | 'sabhaDigest'). Checks both the master
+ * reportEmailEnabled switch and the per-type emailPrefs[type] flag.
+ */
+function wantsEmailType(volunteer, emailType) {
+  if (!volunteer) return false;
+  if (volunteer.reportEmailEnabled === false) return false;
+  if (emailType && volunteer.emailPrefs && volunteer.emailPrefs[emailType] === false) return false;
+  return true;
 }
 
 /**
@@ -315,7 +331,7 @@ async function resolveReportRecipients(settings, { volunteers = null, excludeEma
  * @param {Set|Array} [p.excludeEmails]  lowercased addresses to drop (e.g. people
  *   who already got a per-volunteer self-copy), so nobody is mailed twice.
  */
-async function resolveReportAudience(settings, { permission, volunteers = null, excludeEmails = null } = {}) {
+async function resolveReportAudience(settings, { permission, volunteers = null, excludeEmails = null, emailType = null } = {}) {
   const s = settings || (await getEmailSettings());
   const vols = volunteers || (await loadMailableVolunteers());
   const exclude = excludeEmails instanceof Set
@@ -327,6 +343,7 @@ async function resolveReportAudience(settings, { permission, volunteers = null, 
 
   vols.forEach((v) => {
     if (!v.email || !v.permissions.includes(permission)) return;
+    if (emailType && !wantsEmailType(v, emailType)) return;
     const key = v.email.toLowerCase();
     if (exclude.has(key)) return;
     const scope = resolveScope({ volunteer: v, roles: v.roles, permissions: v.permissions });
@@ -467,6 +484,7 @@ module.exports = {
   LOG_COLLECTION,
   getEmailSettings,
   isDeliverable,
+  wantsEmailType,
   loadMailableVolunteers,
   // PHASE 48 — the same pass without the "has a reportEmail" filter, so the
   // in-app notifier (lib/notify.js) can reach every active volunteer.

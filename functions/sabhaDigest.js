@@ -34,7 +34,7 @@
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 
 const {
-  getEmailSettings, resolveReportAudience, loadMailableVolunteers, queueMail,
+  getEmailSettings, resolveReportAudience, loadMailableVolunteers, queueMail, wantsEmailType,
 } = require('./lib/mailer');
 const { buildSabhaCoverageReport } = require('./lib/emailTemplates');
 const { loadSabhaCoverage, DEFAULT_WEEKS_BACK } = require('./lib/sabhaCoverage');
@@ -129,7 +129,7 @@ async function runSabhaDigest({ now = new Date(), force = false, weeksBack = DEF
     } else {
       // PHASE 52 — holders of receive_sabha_coverage, each mailed only their own
       // mandal(s)' schedules; an unrestricted role gets the whole-city digest.
-      const buckets = await resolveReportAudience(settings, { permission: 'receive_sabha_coverage' });
+      const buckets = await resolveReportAudience(settings, { permission: 'receive_sabha_coverage', emailType: 'sabhaDigest' });
       results.admin = [];
       for (const bucket of buckets) {
         const scoped = bucket.mandals || null;
@@ -170,7 +170,7 @@ async function runSabhaDigest({ now = new Date(), force = false, weeksBack = DEF
       // sabha — the same one firestore.rules requires to create the schedule in
       // the first place. Asking for a different one here would mean the person
       // who set the sabha up is not the person told when it stops happening.
-      .filter((v) => v.permissions.includes('manage_events'))
+      .filter((v) => v.permissions.includes('manage_events') && wantsEmailType(v, 'sabhaDigest'))
       .map((v) => ({
         person: v,
         scope: resolveScope({ volunteer: v, roles: v.roles, permissions: v.permissions }),

@@ -28,7 +28,7 @@ const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const admin = require('firebase-admin');
 
 const {
-  getEmailSettings, resolveReportAudience, loadMailableVolunteers, queueMail, isDeliverable,
+  getEmailSettings, resolveReportAudience, loadMailableVolunteers, queueMail, isDeliverable, wantsEmailType,
 } = require('./lib/mailer');
 // PHASE 48 — the bell's audience is WIDER than the mailer's: a notification needs a
 // login, not a deliverable reportEmail. loadNotifiableVolunteers is the same volunteer
@@ -138,7 +138,9 @@ async function runDailyReport({ now = new Date(), force = false } = {}) {
     const mandalsById = new Map(everyone.map((v) => [v.id, expandMandalGroups(Array.isArray(v.programs) ? v.programs : [])]));
     stats.perVolunteer.forEach((r) => { r._mandals = mandalsById.get(r.volunteerId) || []; });
 
-    const buckets = await resolveReportAudience(settings, { permission: 'receive_daily_report', volunteers: everyone });
+    const buckets = await resolveReportAudience(settings, {
+      permission: 'receive_daily_report', volunteers: everyone, emailType: 'daily',
+    });
     results.admin = [];
     for (const bucket of buckets) {
       const scoped = bucket.mandals || null;
@@ -170,7 +172,7 @@ async function runDailyReport({ now = new Date(), force = false } = {}) {
     // mailed every volunteer nightly, so most people received "0 calls" every
     // day and stopped reading the ones that mattered.
     const mailable = await loadMailableVolunteers();
-    const byId = new Map(mailable.map((v) => [v.id, v]));
+    const byId = new Map(mailable.filter((v) => wantsEmailType(v, 'daily')).map((v) => [v.id, v]));
     const active = stats.perVolunteer.filter((v) => byId.has(v.volunteerId)).slice(0, MAX_PER_VOLUNTEER_EMAILS);
 
     if (stats.perVolunteer.length > active.length) {
@@ -289,7 +291,7 @@ async function runPostSabhaReports({ now = new Date(), force = false, eventId = 
       let to = [];
       if (wantAdmin) {
         const evMandal = String(report.event.mandal || '').toLowerCase();
-        const buckets = await resolveReportAudience(settings, { permission: 'receive_postsabha_report' });
+        const buckets = await resolveReportAudience(settings, { permission: 'receive_postsabha_report', emailType: 'postSabha' });
         to = buckets
           .filter((b) => b.mandals === null || b.mandals.some((m) => String(m).toLowerCase() === evMandal))
           .flatMap((b) => b.emails);
@@ -339,7 +341,7 @@ async function volunteerEmailsFor(report) {
   const wanted = new Set(report.markedByIds || []);
   if (wanted.size === 0) return [];
   const mailable = await loadMailableVolunteers();
-  return mailable.filter((v) => wanted.has(v.id)).map((v) => v.email);
+  return mailable.filter((v) => wanted.has(v.id) && wantsEmailType(v, 'postSabha')).map((v) => v.email);
 }
 
 // ── Per-karyakarta batch follow-up list ─────────────────────────────────────
@@ -590,7 +592,7 @@ async function runBirthdaySummary({ now = new Date(), force = false } = {}) {
     // mandal(s)' birthdays; an unrestricted role gets the full combined list (+PDF).
     // excludeEmails keeps anyone who already got a per-volunteer self-copy off this.
     const buckets = await resolveReportAudience(settings, {
-      permission: 'receive_birthday_report', volunteers: mailable, excludeEmails: scopedEmails,
+      permission: 'receive_birthday_report', volunteers: mailable, excludeEmails: scopedEmails, emailType: 'birthday',
     });
     results.admin = [];
     for (const bucket of buckets) {
@@ -697,7 +699,7 @@ async function runBirthdaySummary({ now = new Date(), force = false } = {}) {
         // required), so skip anyone whose address is the synthetic login or
         // missing — queueMail would silently drop them anyway, but skipping here
         // keeps the "sent" count honest.
-        if (!isDeliverable(person.email)) continue;
+        if (!isDeliverable(person.email) || !wantsEmailType(person, 'birthday')) continue;
 
         const slice = { ...data, birthdays, anniversaries };
         const { subject, html, text } = buildBirthdayReport(slice, { forVolunteer: { id: person.id, name: person.name } });
