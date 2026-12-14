@@ -1081,7 +1081,13 @@ export default function PadhramaniPage() {
   // active campaigns (by startDate/endDate) for today's date.
   const campaignOptions = useMemo(() => {
     const existingCampaigns = events.map((e) => e.campaign).filter(Boolean);
-    const unionSet = new Set([...dbCampaigns, ...existingCampaigns]);
+    const seen = new Map();
+    [...dbCampaigns, ...existingCampaigns].forEach((raw) => {
+      const clean = String(raw || '').trim();
+      if (!clean || clean.toLowerCase() === 'uncategorized') return;
+      const key = clean.toLowerCase();
+      if (!seen.has(key)) seen.set(key, clean);
+    });
     const todayIso = todayStr();
 
     const rankOf = (name) => {
@@ -1094,7 +1100,7 @@ export default function PadhramaniPage() {
       return 3; // ended
     };
 
-    const sorted = [...unionSet].sort((a, b) => {
+    const sorted = [...seen.values()].sort((a, b) => {
       const ra = rankOf(a);
       const rb = rankOf(b);
       if (ra !== rb) return ra - rb;
