@@ -25,7 +25,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, documentId, query, where } from 'firebase/firestore';
 import {
   RefreshCw, UserPlus, UserMinus, Trash2, Pencil, Check, X, AlertTriangle, Search, Users,
-  Zap, BarChart3, Eraser,
+  Zap, BarChart3, Eraser, CalendarClock, Share2, Copy, MessageCircle,
 } from 'lucide-react';
 import { db } from '../../lib/firebase';
 // Metered (src/lib/fsMetered.js): the status join below is a real read of up to
@@ -34,8 +34,12 @@ import { getDocs } from '../../lib/fsMetered';
 import { chunk } from '../../lib/firestoreHelpers';
 import {
   assignBatch, unassignBatch, deleteBatch, renameBatch, computeBatchStats,
-  filterBatchesByScope, canEditBatch, planAutoAssign, editBatchContacts,
+  filterBatchesByScope, canEditBatch, planAutoAssign, editBatchContacts, repointBatches,
 } from '../../services/batchService';
+import { getRecentEventsForReports, pickUpcomingEvent } from '../../services/eventService';
+import { eventInScope } from '../../lib/scope';
+import Modal from '../ui/Modal';
+import { Button } from '../ui/Button';
 import BatchAutoAssign from './BatchAutoAssign';
 import { useAuth } from '../../hooks/usePermissions';
 import { useToast } from '../../contexts/ToastContext';
@@ -56,6 +60,7 @@ const FILTERS = [
   { key: 'unassigned', label: 'Unassigned' },
   { key: 'assigned', label: 'Assigned' },
   { key: 'stalled', label: 'Stalled' },
+  { key: 'completed', label: 'Completed' },
 ];
 
 // PHASE 49 — "stalled" = assigned at least a week ago and still under a quarter
@@ -153,7 +158,14 @@ export default function BatchList({ volunteers, batches = [], loading = false })
   const [volunteerFilter, setVolunteerFilter] = useState('');
   const [areaFilter, setAreaFilter] = useState('');
   const [mandalFilter, setMandalFilter] = useState('');
+  const [sabhaFilter, setSabhaFilter] = useState('');
   const seededMandal = useRef(false);
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [repointOpen, setRepointOpen] = useState(false);
+  const [repointEvents, setRepointEvents] = useState([]);
+  const [repointEventId, setRepointEventId] = useState('');
+  const [shareOpen, setShareOpen] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const [renaming, setRenaming] = useState(null);
   const [renameValue, setRenameValue] = useState('');
@@ -266,6 +278,11 @@ export default function BatchList({ volunteers, batches = [], loading = false })
     () => [...new Set(mandalScopedBatches.map((b) => b.area).filter(Boolean))].sort(),
     [mandalScopedBatches],
   );
+  const sabhaOptions = useMemo(() => {
+    const dates = [...new Set(mandalScopedBatches.map((b) => b.eventDate).filter(Boolean))].sort().reverse();
+    const hasNoSabha = mandalScopedBatches.some((b) => !b.eventDate);
+    return { dates, hasNoSabha };
+  }, [mandalScopedBatches]);
 
   /**
    * PHASE 28 — one search box over two different things.
@@ -316,15 +333,21 @@ export default function BatchList({ volunteers, batches = [], loading = false })
     return ageDays >= STALLED_DAYS && b.progressPct < STALLED_PCT;
   }, []);
 
+  const isCompleted = useCallback((b) => b.total > 0 && b.pending === 0, []);
+  const stalledCount = useMemo(() => perBatch.filter(isStalled).length, [perBatch, isStalled]);
+
   const visible = useMemo(() => perBatch.filter((b) => {
     if (filter === 'unassigned' && b.assignedVolunteerId) return false;
     if (filter === 'assigned' && !b.assignedVolunteerId) return false;
     if (filter === 'stalled' && !isStalled(b)) return false;
+    if (filter === 'completed' && !isCompleted(b)) return false;
     if (volunteerFilter && b.assignedVolunteerId !== volunteerFilter) return false;
     if (areaFilter && b.area !== areaFilter) return false;
+    if (sabhaFilter === '__none__' && b.eventDate) return false;
+    if (sabhaFilter && sabhaFilter !== '__none__' && b.eventDate !== sabhaFilter) return false;
     if (matches && !matches.has(b.id)) return false;
     return true;
-  }), [perBatch, filter, isStalled, volunteerFilter, areaFilter, matches]);
+  }), [perBatch, filter, isStalled, isCompleted, volunteerFilter, areaFilter, sabhaFilter, matches]);
 
   // 100 cards, each with a progress bar and an assign dropdown, is a slow first
   // paint for a list nobody scrolls to the bottom of. The cap is generous enough
@@ -396,6 +419,127 @@ export default function BatchList({ volunteers, batches = [], loading = false })
       }))
       .sort((a, b) => b.contacts - a.contacts);
   }, [perBatch, volunteerName]);
+
+  const toggleSelected = (id) => setSelectedIds((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+
+  const editableVisible = useMemo(
+    () => visible.filter((b) => canEditBatch(b, scope)),
+    [visible, scope],
+  );
+
+  const selectedBatches = useMemo(
+    () => perBatch.filter((b) => selectedIds.has(b.id) && canEditBatch(b, scope)),
+    [perBatch, selectedIds, scope],
+  );
+
+  async function openBulkRepoint() {
+    setRepointOpen(true);
+    try {
+      const rows = await getRecentEventsForReports(30);
+      const inScope = rows.filter((e) => eventInScope(scope, e));
+      setRepointEvents(inScope);
+      const upcoming = pickUpcomingEvent(inScope);
+      setRepointEventId(upcoming?.id || inScope[0]?.id || '');
+    } catch (err) {
+      showToast({ type: 'error', message: err.message });
+    }
+  }
+
+  async function commitBulkRepoint() {
+    const ev = repointEvents.find((e) => e.id === repointEventId);
+    if (!ev || !selectedBatches.length) return;
+    setBulkBusy(true);
+    try {
+      const res = await repointBatches({
+        batchIds: selectedBatches.map((b) => b.id),
+        eventId: ev.id,
+        eventDate: ev.date || null,
+      });
+      showToast({ type: 'success', message: `Re-pointed ${res.updated} batch${res.updated === 1 ? '' : 'es'} to ${ev.date || 'selected sabha'}.` });
+      setRepointOpen(false);
+      setSelectedIds(new Set());
+    } catch (err) {
+      showToast({ type: 'error', message: err.message });
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function handleBulkUnassign() {
+    const assigned = selectedBatches.filter((b) => b.assignedVolunteerId);
+    if (!assigned.length) return;
+    const ok = await confirmDialog({
+      title: `Unassign ${assigned.length} selected batch${assigned.length === 1 ? '' : 'es'}?`,
+      message: 'Contacts keep their call statuses and notes. The batches return to the unassigned pool.',
+      confirmText: 'Unassign',
+    });
+    if (!ok) return;
+    setBulkBusy(true);
+    try {
+      await Promise.all(assigned.map((b) => unassignBatch({ batchId: b.id })));
+      showToast({ type: 'success', message: `Unassigned ${assigned.length} batch${assigned.length === 1 ? '' : 'es'}.` });
+      setSelectedIds(new Set());
+    } catch (err) {
+      showToast({ type: 'error', message: err.message });
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function handleBulkDelete() {
+    if (!selectedBatches.length) return;
+    const ok = await confirmDialog({
+      title: `Delete ${selectedBatches.length} selected batch${selectedBatches.length === 1 ? '' : 'es'}?`,
+      message: 'Contacts keep their statuses and history — only these batch assignments are deleted.',
+      confirmText: 'Delete selected',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    setBulkBusy(true);
+    try {
+      await Promise.all(selectedBatches.map((b) => deleteBatch(b.id)));
+      showToast({ type: 'success', message: `Deleted ${selectedBatches.length} batch${selectedBatches.length === 1 ? '' : 'es'}.` });
+      setSelectedIds(new Set());
+    } catch (err) {
+      showToast({ type: 'error', message: err.message });
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  const shareSummaryText = useMemo(() => {
+    const titleMandal = mandalFilter && mandalFilter !== '__none__' ? mandalFilter : 'All Mandals';
+    const sabhaPart = sabhaFilter && sabhaFilter !== '__none__' ? ` · Sabha ${sabhaFilter}` : '';
+    const vTotals = computeBatchStats(visible, members).totals;
+    const byVol = new Map();
+    let unassigned = 0;
+    visible.forEach((b) => {
+      if (!b.assignedVolunteerId) { unassigned += 1; return; }
+      const name = volunteerName(b.assignedVolunteerId);
+      const cur = byVol.get(name) || { batches: 0, called: 0, total: 0 };
+      cur.batches += 1;
+      cur.called += b.called;
+      cur.total += b.called + b.pending;
+      byVol.set(name, cur);
+    });
+    const lines = [
+      `*${titleMandal}${sabhaPart} — Calling Progress*`,
+      `Batches: ${vTotals.batches} | Contacts: ${vTotals.contacts} | Called: ${vTotals.progressPct}%`,
+      '',
+    ];
+    [...byVol.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .forEach(([name, s]) => {
+        const pct = s.total ? Math.round((s.called / s.total) * 100) : 0;
+        lines.push(`• ${name}: ${s.called}/${s.total} (${pct}%) [${s.batches}b]`);
+      });
+    if (unassigned > 0) lines.push(`• Unassigned: ${unassigned} batch${unassigned === 1 ? '' : 'es'}`);
+    return lines.join('\n');
+  }, [visible, members, mandalFilter, sabhaFilter, volunteerName]);
 
   async function handleCleanOrphans() {
     if (!orphanPlan.length) return;
@@ -579,6 +723,27 @@ export default function BatchList({ volunteers, batches = [], loading = false })
         >
           <BarChart3 className="h-3.5 w-3.5" /> Workload
         </button>
+        {visible.length > 0 && (
+          <button
+            onClick={() => setShareOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+          >
+            <Share2 className="h-3.5 w-3.5" /> Share Summary
+          </button>
+        )}
+        {stalledCount > 0 && (
+          <button
+            onClick={() => setFilter((f) => (f === 'stalled' ? 'all' : 'stalled'))}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium',
+              filter === 'stalled'
+                ? 'border-rose-300 bg-rose-600 text-white'
+                : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100',
+            )}
+          >
+            <AlertTriangle className="h-3.5 w-3.5" /> {stalledCount} Stalled
+          </button>
+        )}
         {orphanTotal > 0 && (
           <button
             onClick={handleCleanOrphans}
@@ -691,13 +856,13 @@ export default function BatchList({ volunteers, batches = [], loading = false })
         {/* Full width on a phone, then the selects get a two-up grid of their
             own below. Sharing one flex line, the segmented control took 200px
             of 343 and left the dropdowns ~45px each — both read just "Any". */}
-        <div className="flex w-full rounded-lg border border-slate-200 p-0.5 sm:w-auto">
+        <div className="flex w-full overflow-x-auto rounded-lg border border-slate-200 p-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:w-auto">
           {FILTERS.map((f) => (
             <button
               key={f.key}
               onClick={() => setFilter(f.key)}
               className={cn(
-                'flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors sm:flex-none',
+                'shrink-0 flex-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors sm:flex-none',
                 filter === f.key ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-700',
               )}
             >
@@ -706,7 +871,15 @@ export default function BatchList({ volunteers, batches = [], loading = false })
           ))}
         </div>
 
-        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-1 sm:items-center">
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-1 sm:flex-wrap sm:items-center">
+          {(sabhaOptions.dates.length > 0 || sabhaOptions.hasNoSabha) && (
+            <Select value={sabhaFilter} onChange={(e) => setSabhaFilter(e.target.value)} className="min-w-0 sm:w-40">
+              <option value="">Any sabha</option>
+              {sabhaOptions.dates.map((d) => <option key={d} value={d}>Sabha: {d}</option>)}
+              {sabhaOptions.hasNoSabha && <option value="__none__">No sabha set</option>}
+            </Select>
+          )}
+
           {areaOptions.length > 1 && (
             <Select value={areaFilter} onChange={(e) => setAreaFilter(e.target.value)} className="min-w-0 sm:w-40">
               <option value="">Any area</option>
@@ -765,6 +938,44 @@ export default function BatchList({ volunteers, batches = [], loading = false })
         </span>
       </label>
 
+      {/* Bulk selection bar */}
+      {editableVisible.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (selectedBatches.length === editableVisible.length) setSelectedIds(new Set());
+                else setSelectedIds(new Set(editableVisible.map((b) => b.id)));
+              }}
+              className="font-medium text-slate-700 hover:text-orange-600"
+            >
+              {selectedBatches.length === editableVisible.length && editableVisible.length > 0
+                ? 'Clear selection'
+                : `Select all ${editableVisible.length} shown`}
+            </button>
+            {selectedBatches.length > 0 && (
+              <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-semibold text-orange-800">
+                {selectedBatches.length} selected
+              </span>
+            )}
+          </div>
+          {selectedBatches.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button variant="secondary" size="sm" disabled={bulkBusy} onClick={openBulkRepoint}>
+                <CalendarClock className="h-3.5 w-3.5" /> Re-point to Sabha
+              </Button>
+              <Button variant="secondary" size="sm" disabled={bulkBusy || !selectedBatches.some((b) => b.assignedVolunteerId)} onClick={handleBulkUnassign}>
+                <UserMinus className="h-3.5 w-3.5" /> Unassign
+              </Button>
+              <Button variant="secondary" size="sm" disabled={bulkBusy} onClick={handleBulkDelete} className="border-rose-200 text-rose-700 hover:bg-rose-50">
+                <Trash2 className="h-3.5 w-3.5" /> Delete
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* How much of the roster is on screen. Silent truncation on a filtered list
           reads as "that's all there is", which is how a batch gets cut twice. */}
       {(search || visible.length !== perBatch.length) && (
@@ -806,6 +1017,15 @@ export default function BatchList({ volunteers, batches = [], loading = false })
                     </div>
                   ) : (
                     <div className="flex items-center gap-1.5">
+                      {editable && (
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.has(b.id)}
+                          onChange={() => toggleSelected(b.id)}
+                          aria-label={`Select ${b.name}`}
+                          className="h-4 w-4 shrink-0 rounded border-slate-300 text-orange-600 focus:ring-orange-500"
+                        />
+                      )}
                       <p className="truncate text-sm font-semibold text-slate-900">{b.name}</p>
                       {editable && (
                         <button
@@ -989,6 +1209,50 @@ export default function BatchList({ volunteers, batches = [], loading = false })
         heldCountById={heldCountById}
         onAssigned={() => loadMembers(allIds)}
       />
+
+      <Modal open={repointOpen} onClose={() => setRepointOpen(false)} title={`Re-point ${selectedBatches.length} selected batch${selectedBatches.length === 1 ? '' : 'es'}`} size="sm">
+        <p className="mb-3 text-xs text-slate-500">
+          Rolls the selected batches forward to a new sabha. Assignments, contacts, and call history stay untouched.
+        </p>
+        <Select value={repointEventId} onChange={(e) => setRepointEventId(e.target.value)}>
+          {repointEvents.map((e) => (
+            <option key={e.id} value={e.id}>
+              {e.date || '????'} — {e.title || 'Sabha'}{e.mandal ? ` (${e.mandal})` : ''}
+            </option>
+          ))}
+        </Select>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="ghost" onClick={() => setRepointOpen(false)}>Cancel</Button>
+          <Button variant="accent" disabled={!repointEventId || bulkBusy} onClick={commitBulkRepoint}>
+            {bulkBusy ? 'Re-pointing…' : 'Re-point batches'}
+          </Button>
+        </div>
+      </Modal>
+
+      <Modal open={shareOpen} onClose={() => setShareOpen(false)} title="Share Calling Progress" size="sm">
+        <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-800">
+          {shareSummaryText}
+        </pre>
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
+          <Button
+            variant="secondary"
+            onClick={() => {
+              navigator.clipboard?.writeText(shareSummaryText);
+              showToast({ type: 'success', message: 'Summary copied to clipboard.' });
+            }}
+          >
+            <Copy className="h-3.5 w-3.5" /> Copy Text
+          </Button>
+          <a
+            href={`https://wa.me/?text=${encodeURIComponent(shareSummaryText)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+          >
+            <MessageCircle className="h-3.5 w-3.5" /> Open WhatsApp
+          </a>
+        </div>
+      </Modal>
     </div>
   );
 }
