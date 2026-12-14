@@ -170,7 +170,7 @@ export default function BatchesPage() {
   ]);
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6 sm:py-8">
+    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8">
       <h1 className="mb-1 text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">Batches</h1>
       <p className="mb-5 text-sm text-slate-500">
         Cut contacts into calling batches by area and mandal, then hand them to volunteers.

@@ -399,17 +399,25 @@ const TOP_UP_MAX_AGE_DAYS = 45;
  * @returns {{topUps: Array, absorbed: Set<string>}} `absorbed` is what the caller
  *   must NOT also cut into a new batch — otherwise the contact ends up in two.
  */
-function planTopUps({ contacts, batches, size, eventId }) {
-  const runEvent = eventId || null;
+function resolveEventForMandal(mandal, defaultEventId, defaultEventDate, eventByMandal) {
+  if (mandal && eventByMandal && eventByMandal[mandal]) {
+    const e = eventByMandal[mandal];
+    return { eventId: e.eventId || null, eventDate: e.eventDate || null };
+  }
+  return { eventId: defaultEventId || null, eventDate: defaultEventDate || null };
+}
+
+function planTopUps({ contacts, batches, size, eventId, eventByMandal = null }) {
   const cutoff = Date.now() - TOP_UP_MAX_AGE_DAYS * 86400000;
 
   const targets = (batches || [])
-    .filter((b) => b && b.id && (b.eventId || null) === runEvent)
+    .filter((b) => b && b.id)
     .map((b) => ({
       id: b.id,
       name: b.name || 'batch',
       area: b.area || null,
       mandal: b.mandal || null,
+      eventId: b.eventId || null,
       assignedVolunteerId: b.assignedVolunteerId || null,
       ids: Array.isArray(b.individualIds) ? b.individualIds : [],
       createdAt: millisOf(b.createdAt),
@@ -439,7 +447,9 @@ function planTopUps({ contacts, batches, size, eventId }) {
   for (const c of contacts) {
     const area = c._area || null;
     const mandal = c.mandal || null;
-    const t = targets.find((x) => room.get(x.id) > 0
+    const wantEventId = resolveEventForMandal(mandal, eventId, null, eventByMandal).eventId;
+    const t = targets.find((x) => x.eventId === wantEventId
+      && room.get(x.id) > 0
       && (x.area === null || x.area === area)
       && (x.mandal === null || x.mandal === mandal));
     if (!t) continue;
@@ -500,6 +510,7 @@ export async function previewBatchGeneration({
   // Which sabha this run is for. Only used to decide which existing batches belong
   // to the same round; the preview writes nothing.
   eventId = null,
+  eventByMandal = null,
 } = {}) {
   // Same guard as generateBatches. The preview ran without one, so an empty
   // selection here used to scan every contact in the database to tell the admin
@@ -519,7 +530,7 @@ export async function previewBatchGeneration({
   });
 
   const { topUps, absorbed } = canTopUp
-    ? planTopUps({ contacts: eligible, batches: existingBatches, size, eventId })
+    ? planTopUps({ contacts: eligible, batches: existingBatches, size, eventId, eventByMandal })
     : { topUps: [], absorbed: new Set() };
 
   // Only what is left after the existing batches have taken their share gets cut
@@ -626,6 +637,7 @@ export async function generateBatches({
   batchRows = null,
   eventId = null,
   eventDate = null,
+  eventByMandal = null,
   // PHASE 39 — see planTopUps() and the note on previewBatchGeneration.
   topUpExisting = true,
 }) {
@@ -652,7 +664,7 @@ export async function generateBatches({
   }
 
   const { topUps, absorbed } = canTopUp
-    ? planTopUps({ contacts: eligible, batches: existingBatches, size, eventId })
+    ? planTopUps({ contacts: eligible, batches: existingBatches, size, eventId, eventByMandal })
     : { topUps: [], absorbed: new Set() };
 
   // Absorbed contacts are NOT cut into new batches — they are already going
@@ -693,6 +705,7 @@ export async function generateBatches({
     const wb = writeBatch(db);
     for (const { group, ids } of slice) {
       const ref = doc(collection(db, 'batches'));
+      const ev = resolveEventForMandal(group.mandal, eventId, eventDate, eventByMandal);
       const payload = {
         name: `${namePrefix || group.label} — Batch ${numbering}`,
         area: group.area || null,
@@ -706,8 +719,8 @@ export async function generateBatches({
         createdAt: serverTimestamp(),
         // The sabha this round is inviting to. Denormalised date alongside the id
         // so the calling screen can label the round without reading the event.
-        eventId: eventId || null,
-        eventDate: eventDate || null,
+        eventId: ev.eventId,
+        eventDate: ev.eventDate,
       };
       wb.set(ref, payload);
       created.push({ id: ref.id, ...payload });

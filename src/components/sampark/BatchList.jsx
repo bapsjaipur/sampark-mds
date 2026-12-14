@@ -231,6 +231,13 @@ export default function BatchList({ volunteers, batches = [], loading = false })
     () => [...new Set(scopedBatches.map((b) => b.mandal).filter(Boolean))].sort(),
     [scopedBatches],
   );
+  const mandalCounts = useMemo(() => {
+    const map = {};
+    scopedBatches.forEach((b) => {
+      if (b.mandal) map[b.mandal] = (map[b.mandal] || 0) + 1;
+    });
+    return map;
+  }, [scopedBatches]);
 
   /**
    * PHASE 28 — one search box over two different things.
@@ -561,6 +568,39 @@ export default function BatchList({ volunteers, batches = [], loading = false })
         </Card>
       )}
 
+      {/* Mandal quick-switch pills — keeps Yuvak, Sanyukt, Bal, etc. separated cleanly */}
+      {mandalOptions.length > 1 && (
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap sm:overflow-visible sm:pb-0">
+          <button
+            type="button"
+            onClick={() => { setMandalFilter(''); setShowAll(false); }}
+            className={cn(
+              'shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+              !mandalFilter
+                ? 'border-orange-500 bg-orange-50 text-orange-700'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50',
+            )}
+          >
+            All Mandals ({scopedBatches.length})
+          </button>
+          {mandalOptions.map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => { setMandalFilter(mandalFilter === m ? '' : m); setShowAll(false); }}
+              className={cn(
+                'shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+                mandalFilter === m
+                  ? 'border-orange-500 bg-orange-50 text-orange-700'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50',
+              )}
+            >
+              {m} ({mandalCounts[m] || 0})
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* ── Search ───────────────────────────────────────────────────────────
           Its own row rather than sharing the filter line: it is the primary tool
           once the roster is long, and on a phone a fourth control on that line
@@ -672,7 +712,7 @@ export default function BatchList({ volunteers, batches = [], loading = false })
         </p>
       )}
 
-      <div className="space-y-2">
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         {shown.map((b) => {
           const assignedName = volunteerName(b.assignedVolunteerId);
           const busy = busyId === b.id;
@@ -719,6 +759,9 @@ export default function BatchList({ volunteers, batches = [], loading = false })
                     <span>{b.area || 'All areas'}</span>
                     {b.mandal && (
                       <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-600">{b.mandal}</span>
+                    )}
+                    {b.eventDate && (
+                      <span className="rounded bg-sky-50 px-1.5 py-0.5 font-medium text-sky-700">Sabha: {b.eventDate}</span>
                     )}
                     <span>· {b.total} contact{b.total === 1 ? '' : 's'}</span>
                     {b.missing > 0 && <span>· {b.missing} unknown</span>}
