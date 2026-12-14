@@ -29,7 +29,6 @@ import { confirmDialog } from '../ui/ConfirmHost';
 import { findLikelyDuplicates, findMissingInfo, findMissingAreaInHousehold } from '../../services/integrityService';
 import { backfillMemberAreas } from '../../services/bulkService';
 import MergeDuplicatesPanel from './MergeDuplicatesPanel';
-import DobRepairCard from './DobRepairCard';
 import IndividualForm from '../individuals/IndividualForm';
 import Modal from '../ui/Modal';
 import { Button } from '../ui/Button';
@@ -49,28 +48,25 @@ export default function DataIntegrityTab() {
 
   if (!scanning) {
     return (
-      <>
-        <Card className="flex flex-col items-center gap-3 border-dashed p-10 text-center">
-          <ScanSearch className="h-6 w-6 text-slate-300" />
-          <div>
-            <p className="text-sm font-medium text-slate-800">Data integrity scan</p>
-            <p className="mx-auto mt-1 max-w-md text-xs text-slate-500">
-              Finds records of the same person entered twice, contacts missing a number or Mandal,
-              and household members with no Area.
-              {scoped ? (
-                <> It covers <span className="font-medium text-slate-600">{describeScope(scope)}</span> —
-                the same contacts you see everywhere else — and any fix it offers touches only those.</>
-              ) : (
-                <> It has to compare every contact against every other one, so it
-                loads the whole contact list — a few thousand reads out of the day&apos;s free 50,000.</>
-              )}
-              {' '}It doesn&apos;t run until you ask, and it&apos;s free if you already have Contacts open.
-            </p>
-          </div>
-          <Button variant="accent" size="sm" onClick={() => setScanning(true)}>Run scan</Button>
-        </Card>
-        <DobRepairCard />
-      </>
+      <Card className="flex flex-col items-center gap-3 border-dashed p-10 text-center">
+        <ScanSearch className="h-6 w-6 text-slate-300" />
+        <div>
+          <p className="text-sm font-medium text-slate-800">Data integrity scan</p>
+          <p className="mx-auto mt-1 max-w-md text-xs text-slate-500">
+            Finds records of the same person entered twice, contacts missing a number or Mandal,
+            and household members with no Area.
+            {scoped ? (
+              <> It covers <span className="font-medium text-slate-600">{describeScope(scope)}</span> —
+              the same contacts you see everywhere else — and any fix it offers touches only those.</>
+            ) : (
+              <> It has to compare every contact against every other one, so it
+              loads the whole contact list — a few thousand reads out of the day&apos;s free 50,000.</>
+            )}
+            {' '}It doesn&apos;t run until you ask, and it&apos;s free if you already have Contacts open.
+          </p>
+        </div>
+        <Button variant="accent" size="sm" onClick={() => setScanning(true)}>Run scan</Button>
+      </Card>
     );
   }
 

@@ -300,7 +300,7 @@ export default function RemindersDashboard() {
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
 
-  const [range, setRange] = useState(30);
+  const [range, setRange] = useState(0);
   const [type, setType] = useState('all');
   const [search, setSearch] = useState('');
   const [areaFilter, setAreaFilter] = useState('');
