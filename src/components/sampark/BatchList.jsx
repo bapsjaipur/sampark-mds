@@ -21,7 +21,7 @@
 //     bars, so this stops throwing their names away.
 //   • EDIT CONTACTS — add or remove people in a batch that already exists. See
 //     BatchContactsEditor.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, documentId, query, where } from 'firebase/firestore';
 import {
   RefreshCw, UserPlus, UserMinus, Trash2, Pencil, Check, X, AlertTriangle, Search, Users,
@@ -66,12 +66,21 @@ const FILTERS = [
 const STALLED_DAYS = 7;
 const STALLED_PCT = 25;
 
-function Tile({ label, value, tone }) {
+function Tile({ label, value, tone, active = false, onClick }) {
   return (
-    <div className="rounded-lg border border-slate-100 bg-white px-3 py-2.5">
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        'rounded-lg border px-3 py-2.5 text-left transition-colors',
+        active
+          ? 'border-orange-300 bg-orange-50/70 ring-1 ring-orange-200'
+          : 'border-slate-100 bg-white hover:border-slate-200 hover:bg-slate-50',
+      )}
+    >
       <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">{label}</p>
       <p className={cn('mt-0.5 text-lg font-semibold tracking-tight', tone || 'text-slate-900')}>{value}</p>
-    </div>
+    </button>
   );
 }
 
@@ -144,6 +153,7 @@ export default function BatchList({ volunteers, batches = [], loading = false })
   const [volunteerFilter, setVolunteerFilter] = useState('');
   const [areaFilter, setAreaFilter] = useState('');
   const [mandalFilter, setMandalFilter] = useState('');
+  const seededMandal = useRef(false);
   const [busyId, setBusyId] = useState(null);
   const [renaming, setRenaming] = useState(null);
   const [renameValue, setRenameValue] = useState('');
@@ -213,31 +223,49 @@ export default function BatchList({ volunteers, batches = [], loading = false })
     [volunteers],
   );
 
-  const { perBatch, totals } = useMemo(() => computeBatchStats(scopedBatches, members), [scopedBatches, members]);
-
-  // computeBatchStats already tallies `statusCounts` per batch — it was being
-  // thrown away and only the called/pending total was drawn. No extra reads: the
-  // member documents behind it are the same ones the progress bar is computed
-  // from, fetched once by loadMembers().
-  const outcomeVocab = useCallOutcomes();
-
-  // Only values actually present are offered, so the filters can never produce
-  // an empty list for a value that doesn't exist in this person's batches.
-  const areaOptions = useMemo(
-    () => [...new Set(scopedBatches.map((b) => b.area).filter(Boolean))].sort(),
-    [scopedBatches],
-  );
   const mandalOptions = useMemo(
     () => [...new Set(scopedBatches.map((b) => b.mandal).filter(Boolean))].sort(),
     [scopedBatches],
   );
   const mandalCounts = useMemo(() => {
     const map = {};
+    let untagged = 0;
     scopedBatches.forEach((b) => {
       if (b.mandal) map[b.mandal] = (map[b.mandal] || 0) + 1;
+      else untagged += 1;
     });
-    return map;
+    return { map, untagged };
   }, [scopedBatches]);
+
+  // Dynamic default: if the signed-in volunteer's scope/programs points to a
+  // single mandal (e.g. Sanyukt Mandal or Yuvak Mandal), default to that mandal.
+  useEffect(() => {
+    if (seededMandal.current || !mandalOptions.length) return;
+    seededMandal.current = true;
+    const myMandals = scope?.mandals?.length
+      ? scope.mandals
+      : (Array.isArray(volunteer?.programs) ? volunteer.programs : []);
+    const matching = myMandals.filter((m) => mandalOptions.includes(m));
+    if (matching.length === 1) {
+      setMandalFilter(matching[0]);
+    }
+  }, [mandalOptions, scope?.mandals, volunteer?.programs]);
+
+  // Narrow stats to the selected mandal so tapping a mandal pill updates the
+  // Batches / Unassigned / Contacts / Called numbers for that mandal only.
+  const mandalScopedBatches = useMemo(() => {
+    if (!mandalFilter) return scopedBatches;
+    if (mandalFilter === '__none__') return scopedBatches.filter((b) => !b.mandal);
+    return scopedBatches.filter((b) => b.mandal === mandalFilter);
+  }, [scopedBatches, mandalFilter]);
+
+  const { perBatch, totals } = useMemo(() => computeBatchStats(mandalScopedBatches, members), [mandalScopedBatches, members]);
+  const outcomeVocab = useCallOutcomes();
+
+  const areaOptions = useMemo(
+    () => [...new Set(mandalScopedBatches.map((b) => b.area).filter(Boolean))].sort(),
+    [mandalScopedBatches],
+  );
 
   /**
    * PHASE 28 — one search box over two different things.
@@ -294,10 +322,9 @@ export default function BatchList({ volunteers, batches = [], loading = false })
     if (filter === 'stalled' && !isStalled(b)) return false;
     if (volunteerFilter && b.assignedVolunteerId !== volunteerFilter) return false;
     if (areaFilter && b.area !== areaFilter) return false;
-    if (mandalFilter && b.mandal !== mandalFilter) return false;
     if (matches && !matches.has(b.id)) return false;
     return true;
-  }), [perBatch, filter, isStalled, volunteerFilter, areaFilter, mandalFilter, matches]);
+  }), [perBatch, filter, isStalled, volunteerFilter, areaFilter, matches]);
 
   // 100 cards, each with a progress bar and an assign dropdown, is a slow first
   // paint for a list nobody scrolls to the bottom of. The cap is generous enough
@@ -503,10 +530,32 @@ export default function BatchList({ volunteers, batches = [], loading = false })
       )}
 
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Tile label="Batches" value={totals.batches} />
-        <Tile label="Unassigned" value={totals.unassigned} tone={totals.unassigned ? 'text-amber-600' : 'text-slate-900'} />
-        <Tile label="Contacts" value={totals.contacts} />
-        <Tile label="Called" value={`${totals.progressPct}%`} tone="text-emerald-600" />
+        <Tile
+          label={mandalFilter && mandalFilter !== '__none__' ? `${mandalFilter} Batches` : 'Batches'}
+          value={totals.batches}
+          active={filter === 'all'}
+          onClick={() => setFilter('all')}
+        />
+        <Tile
+          label="Unassigned"
+          value={totals.unassigned}
+          tone={totals.unassigned ? 'text-amber-600' : 'text-slate-900'}
+          active={filter === 'unassigned'}
+          onClick={() => setFilter((f) => (f === 'unassigned' ? 'all' : 'unassigned'))}
+        />
+        <Tile
+          label="Contacts"
+          value={totals.contacts}
+          active={false}
+          onClick={() => setFilter('all')}
+        />
+        <Tile
+          label="Called"
+          value={`${totals.progressPct}%`}
+          tone="text-emerald-600"
+          active={filter === 'assigned'}
+          onClick={() => setFilter((f) => (f === 'assigned' ? 'all' : 'assigned'))}
+        />
       </div>
 
       {/* PHASE 49 — roster-level actions. Each shows only when it has something to
@@ -569,7 +618,7 @@ export default function BatchList({ volunteers, batches = [], loading = false })
       )}
 
       {/* Mandal quick-switch pills — keeps Yuvak, Sanyukt, Bal, etc. separated cleanly */}
-      {mandalOptions.length > 1 && (
+      {(mandalOptions.length > 0 || mandalCounts.untagged > 0) && (
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap sm:overflow-visible sm:pb-0">
           <button
             type="button"
@@ -595,9 +644,23 @@ export default function BatchList({ volunteers, batches = [], loading = false })
                   : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50',
               )}
             >
-              {m} ({mandalCounts[m] || 0})
+              {m} ({mandalCounts.map[m] || 0})
             </button>
           ))}
+          {mandalCounts.untagged > 0 && (
+            <button
+              type="button"
+              onClick={() => { setMandalFilter(mandalFilter === '__none__' ? '' : '__none__'); setShowAll(false); }}
+              className={cn(
+                'shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+                mandalFilter === '__none__'
+                  ? 'border-orange-500 bg-orange-50 text-orange-700'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50',
+              )}
+            >
+              No Mandal ({mandalCounts.untagged})
+            </button>
+          )}
         </div>
       )}
 

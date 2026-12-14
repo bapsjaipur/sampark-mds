@@ -126,6 +126,7 @@ export default function BatchGenerator({ areas = [], mandals = [], scoped = fals
   const [eventId, setEventId] = useState('');
   const [perMandalSabha, setPerMandalSabha] = useState(false);
   const [mandalEventIds, setMandalEventIds] = useState({});
+  const [excludedMandals, setExcludedMandals] = useState({});
   const seededEvent = useRef(false);
 
   useEffect(() => subscribeToEvents(setEvents), []);
@@ -214,12 +215,19 @@ export default function BatchGenerator({ areas = [], mandals = [], scoped = fals
     [eventByMandal],
   );
 
-  const hasTarget = selectedAreas.length > 0 || selectedMandals.length > 0;
+  const effectiveMandals = useMemo(() => {
+    if (!perMandalSabha) return selectedMandals;
+    return targetMandals.filter((m) => !excludedMandals[m]);
+  }, [perMandalSabha, selectedMandals, targetMandals, excludedMandals]);
+
+  const hasTarget = perMandalSabha
+    ? effectiveMandals.length > 0
+    : (selectedAreas.length > 0 || selectedMandals.length > 0);
 
   // Stable primitives so the effect doesn't re-fire on every render just because
   // the arrays are new objects with the same contents.
   const areaKey = selectedAreas.join('|');
-  const mandalKey = selectedMandals.join('|');
+  const mandalKey = effectiveMandals.join('|');
 
   useEffect(() => {
     setResult(null);
@@ -230,7 +238,7 @@ export default function BatchGenerator({ areas = [], mandals = [], scoped = fals
     // generateBatches, so the numbers below are the numbers you will get.
     previewBatchGeneration({
       areas: selectedAreas,
-      mandals: selectedMandals,
+      mandals: effectiveMandals,
       groupBy,
       batchSize: Number(batchSize),
       onlyUncalled,
@@ -298,7 +306,7 @@ export default function BatchGenerator({ areas = [], mandals = [], scoped = fals
     try {
       const res = await generateBatches({
         areas: selectedAreas,
-        mandals: selectedMandals,
+        mandals: effectiveMandals,
         groupBy,
         batchSize: Number(batchSize),
         onlyUncalled,
@@ -449,10 +457,21 @@ export default function BatchGenerator({ areas = [], mandals = [], scoped = fals
               const matchingUpcoming = upcoming.filter((e) => !e.mandal || String(e.mandal).toLowerCase() === ml);
               const otherUpcoming = upcoming.filter((e) => e.mandal && String(e.mandal).toLowerCase() !== ml);
               const val = mandalEventIds[m] ?? '';
+              const included = !excludedMandals[m];
               return (
-                <div key={m} className="rounded-lg border border-sky-200/80 bg-white p-2">
-                  <p className="mb-1 text-xs font-semibold text-slate-800">{m}</p>
+                <div key={m} className={cn('rounded-lg border p-2 transition-opacity', included ? 'border-sky-200/80 bg-white' : 'border-slate-200 bg-slate-50/70 opacity-60')}>
+                  <label className="mb-1 flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={included}
+                      onChange={() => setExcludedMandals((prev) => ({ ...prev, [m]: !prev[m] }))}
+                      className="h-3.5 w-3.5 rounded border-slate-300 text-orange-600 focus:ring-orange-500"
+                    />
+                    <span className="truncate">{m}</span>
+                    {!included && <span className="ml-auto text-[10px] font-normal text-slate-400">Skipped</span>}
+                  </label>
                   <Select
+                    disabled={!included}
                     value={val}
                     onChange={(e) => setMandalEventIds((prev) => ({ ...prev, [m]: e.target.value }))}
                   >

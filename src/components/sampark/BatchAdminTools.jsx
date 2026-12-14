@@ -18,14 +18,14 @@
 // three you are actually allowed to use.
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowRightLeft, CalendarClock, ShieldAlert } from 'lucide-react';
-import { reassignContacts, clearAllBatches, repointBatches } from '../../services/batchService';
+import { reassignContacts, clearAllBatches, repointBatches, deleteBatch } from '../../services/batchService';
 import { getRecentEventsForReports, pickUpcomingEvent } from '../../services/eventService';
 import { eventInScope } from '../../lib/scope';
 import { usePermissions } from '../../hooks/usePermissions';
 import { PERMISSIONS } from '../../constants/permissions';
 import { useToast } from '../../contexts/ToastContext';
 import { confirmDialog } from '../ui/ConfirmHost';
-import { Input, Label } from '../ui/Input';
+import { Input, Label, Select } from '../ui/Input';
 import SearchableSelect from '../ui/SearchableSelect';
 import UnbatchedContactsPanel from './UnbatchedContactsPanel';
 import { Button } from '../ui/Button';
@@ -52,11 +52,11 @@ export default function BatchAdminTools({ volunteers, areas = [], mandals = [], 
 
   const [phrase, setPhrase] = useState('');
   const [clearing, setClearing] = useState(false);
+  const [clearMandal, setClearMandal] = useState('');
 
-  // PHASE 41 — re-point the whole roster at a new sabha. The sabha menu is a
-  // capped one-time read (not a listener): this card is opened once a week, and
-  // the reports/generation that read events are the heavy jobs, not this pick.
+  // PHASE 41 — re-point the whole roster (or a single mandal) at a new sabha.
   const [events, setEvents] = useState([]);
+  const [repointMandal, setRepointMandal] = useState('');
   const [targetEventId, setTargetEventId] = useState('');
   const [repointing, setRepointing] = useState(false);
 
@@ -68,33 +68,60 @@ export default function BatchAdminTools({ volunteers, areas = [], mandals = [], 
 
   const allBatches = batchRows || [];
 
+  const batchMandals = useMemo(
+    () => [...new Set(allBatches.map((b) => b.mandal).filter(Boolean))].sort(),
+    [allBatches],
+  );
+
+  const repointTargets = useMemo(
+    () => (!repointMandal ? allBatches : allBatches.filter((b) => b.mandal === repointMandal)),
+    [allBatches, repointMandal],
+  );
+
+  const clearTargets = useMemo(
+    () => (!clearMandal ? allBatches : allBatches.filter((b) => b.mandal === clearMandal)),
+    [allBatches, clearMandal],
+  );
+
   // PHASE 43 — a scoped volunteer only re-points at their own mandal's/area's
   // sabhas, matching the Events tab and the other Batches pickers. Admins (GLOBAL
   // / unrestricted) keep the full list.
   const visibleEvents = useMemo(() => events.filter((e) => eventInScope(scope, e)), [events, scope]);
+  const prioritizedEvents = useMemo(() => {
+    if (!repointMandal) return visibleEvents;
+    const ml = repointMandal.toLowerCase();
+    return [...visibleEvents].sort((a, b) => {
+      const am = String(a.mandal || '').toLowerCase() === ml ? 0 : 1;
+      const bm = String(b.mandal || '').toLowerCase() === ml ? 0 : 1;
+      return am - bm;
+    });
+  }, [visibleEvents, repointMandal]);
   const targetEvent = visibleEvents.find((e) => e.id === targetEventId) || null;
 
-  // Default to the nearest sabha in scope that hasn't finished yet — the recurring
-  // one the scheduler just materialised — so the common "roll forward to next
-  // week" case is one click. Falls back to the newest if all are past. Guarded so
-  // a later snapshot can't drag a hand-picked sabha back to the default.
+  // Default to the nearest sabha in scope (matching repointMandal when chosen).
   useEffect(() => {
-    if (!visibleEvents.length) return;
-    const upcoming = pickUpcomingEvent(visibleEvents);
-    setTargetEventId((cur) => cur || upcoming?.id || visibleEvents[0]?.id || '');
-  }, [visibleEvents]);
-
-  // What are the batches aimed at right now? Summarise so the admin sees what
-  // they are moving away from before they move it.
-  const currentTarget = useMemo(() => {
-    if (!allBatches.length) return null;
-    const dates = new Set(allBatches.map((b) => b.eventDate || b.eventId || '∅'));
-    if (dates.size === 1) {
-      const one = allBatches[0];
-      return { count: allBatches.length, label: one.eventDate || one.eventId || 'no sabha set', mixed: false };
+    if (!prioritizedEvents.length) return;
+    if (repointMandal) {
+      const ml = repointMandal.toLowerCase();
+      const mandalEvents = prioritizedEvents.filter((e) => !e.mandal || String(e.mandal).toLowerCase() === ml);
+      const upcoming = pickUpcomingEvent(mandalEvents);
+      setTargetEventId(upcoming?.id || mandalEvents[0]?.id || prioritizedEvents[0]?.id || '');
+    } else {
+      const upcoming = pickUpcomingEvent(prioritizedEvents);
+      setTargetEventId((cur) => cur || upcoming?.id || prioritizedEvents[0]?.id || '');
     }
-    return { count: allBatches.length, label: `${dates.size} different sabhas`, mixed: true };
-  }, [allBatches]);
+  }, [prioritizedEvents, repointMandal]);
+
+  // What are the selected batches aimed at right now?
+  const currentTarget = useMemo(() => {
+    if (!repointTargets.length) return null;
+    const dates = new Set(repointTargets.map((b) => b.eventDate || b.eventId || '∅'));
+    if (dates.size === 1) {
+      const one = repointTargets[0];
+      return { count: repointTargets.length, label: one.eventDate || one.eventId || 'no sabha set', mixed: false };
+    }
+    return { count: repointTargets.length, label: `${dates.size} different sabhas`, mixed: true };
+  }, [repointTargets]);
 
   const activeVolunteers = volunteers.filter((v) => v.isActive !== false);
   const nameOf = (id) => volunteers.find((v) => v.id === id)?.name || 'that volunteer';
@@ -130,8 +157,13 @@ export default function BatchAdminTools({ volunteers, areas = [], mandals = [], 
     if (phrase !== CLEAR_PHRASE) return;
     setClearing(true);
     try {
-      const res = await clearAllBatches();
-      showToast({ type: 'success', message: `Deleted ${res.deleted} batch${res.deleted === 1 ? '' : 'es'}.` });
+      if (!clearMandal) {
+        const res = await clearAllBatches();
+        showToast({ type: 'success', message: `Deleted ${res.deleted} batch${res.deleted === 1 ? '' : 'es'}.` });
+      } else {
+        await Promise.all(clearTargets.map((b) => deleteBatch(b.id)));
+        showToast({ type: 'success', message: `Deleted ${clearTargets.length} ${clearMandal} batch${clearTargets.length === 1 ? '' : 'es'}.` });
+      }
       setPhrase('');
     } catch (err) {
       showToast({ type: 'error', message: err.message });
@@ -141,9 +173,10 @@ export default function BatchAdminTools({ volunteers, areas = [], mandals = [], 
   }
 
   async function handleRepoint() {
-    if (!targetEvent || !allBatches.length) return;
+    if (!targetEvent || !repointTargets.length) return;
+    const mandalText = repointMandal ? ` (${repointMandal})` : '';
     const ok = await confirmDialog({
-      title: `Point all ${allBatches.length} batch${allBatches.length === 1 ? '' : 'es'} at “${eventLabel(targetEvent)}”?`,
+      title: `Point ${repointTargets.length} batch${repointTargets.length === 1 ? '' : 'es'}${mandalText} at “${eventLabel(targetEvent)}”?`,
       message: 'The same batches, the same people in them and who they are assigned to all stay exactly as they are — only the sabha they are calling for changes. Call statuses are untouched. You can re-point again at any time.',
       confirmText: 'Re-point batches',
     });
@@ -151,13 +184,13 @@ export default function BatchAdminTools({ volunteers, areas = [], mandals = [], 
     setRepointing(true);
     try {
       const res = await repointBatches({
-        batchIds: allBatches.map((b) => b.id),
+        batchIds: repointTargets.map((b) => b.id),
         eventId: targetEvent.id,
         eventDate: targetEvent.date || null,
       });
       showToast({
         type: 'success',
-        message: `Re-pointed ${res.updated} batch${res.updated === 1 ? '' : 'es'} to ${targetEvent.date || 'the selected sabha'}.`,
+        message: `Re-pointed ${res.updated} batch${res.updated === 1 ? '' : 'es'}${mandalText} to ${targetEvent.date || 'the selected sabha'}.`,
       });
     } catch (err) {
       showToast({ type: 'error', message: err.message });
@@ -189,21 +222,34 @@ export default function BatchAdminTools({ volunteers, areas = [], mandals = [], 
           they’re calling for changes. Use this to reuse last round’s clubbing for the upcoming event
           instead of cutting fresh batches. Call statuses are left untouched.
         </p>
+        {batchMandals.length > 1 && (
+          <div className="mb-3">
+            <Label>Which mandal&apos;s batches</Label>
+            <Select value={repointMandal} onChange={(e) => setRepointMandal(e.target.value)} className="mt-1 sm:w-64">
+              <option value="">All mandals ({allBatches.length})</option>
+              {batchMandals.map((m) => (
+                <option key={m} value={m}>
+                  {m} ({allBatches.filter((b) => b.mandal === m).length})
+                </option>
+              ))}
+            </Select>
+          </div>
+        )}
         {currentTarget && (
           <p className="mb-3 rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-600">
             {currentTarget.mixed
-              ? <>Your <strong>{currentTarget.count}</strong> batches currently point at <strong>{currentTarget.label}</strong>.</>
+              ? <>Your <strong>{currentTarget.count}</strong> selected batches currently point at <strong>{currentTarget.label}</strong>.</>
               : <><strong>{currentTarget.count}</strong> batch{currentTarget.count === 1 ? '' : 'es'} currently calling for <strong>{currentTarget.label}</strong>.</>}
           </p>
         )}
         <Label>Point them at</Label>
-        {visibleEvents.length > 0 ? (
+        {prioritizedEvents.length > 0 ? (
           <SearchableSelect
             value={targetEventId}
             onChange={setTargetEventId}
             placeholder="Choose a sabha"
             searchPlaceholder="Search sabhas…"
-            options={visibleEvents.map((e) => ({ value: e.id, label: eventLabel(e) }))}
+            options={prioritizedEvents.map((e) => ({ value: e.id, label: eventLabel(e) }))}
           />
         ) : (
           <p className="text-xs text-slate-400">No sabhas found. Create one on the Events screen first.</p>
@@ -212,9 +258,9 @@ export default function BatchAdminTools({ volunteers, areas = [], mandals = [], 
           variant="primary"
           className="mt-3 w-full sm:w-auto"
           onClick={handleRepoint}
-          disabled={!targetEventId || repointing}
+          disabled={!targetEventId || !repointTargets.length || repointing}
         >
-          {repointing ? 'Re-pointing…' : `Re-point ${allBatches.length} batch${allBatches.length === 1 ? '' : 'es'}`}
+          {repointing ? 'Re-pointing…' : `Re-point ${repointTargets.length} batch${repointTargets.length === 1 ? '' : 'es'}`}
         </Button>
       </Card>
       )}
@@ -264,22 +310,35 @@ export default function BatchAdminTools({ volunteers, areas = [], mandals = [], 
       {canAssign && (
       <Card className="border-rose-200 p-4">
         <h3 className="mb-1 flex items-center gap-1.5 text-sm font-semibold text-rose-700">
-          <ShieldAlert className="h-4 w-4" /> Delete every batch
+          <ShieldAlert className="h-4 w-4" /> Delete batches
         </h3>
         <p className="mb-3 text-xs text-slate-500">
-          Removes the whole batch roster so a new calling round can be generated from scratch. Contact
-          statuses, references and call counts are <strong>not</strong> affected — but every volunteer's
-          queue empties immediately. Cannot be undone.
+          Removes the selected batch roster so a new calling round can be generated from scratch. Contact
+          statuses, references and call counts are <strong>not</strong> affected — but those volunteers&apos;
+          queues empty immediately. Cannot be undone.
         </p>
+        {batchMandals.length > 1 && (
+          <div className="mb-3">
+            <Label>Which mandal&apos;s batches to delete</Label>
+            <Select value={clearMandal} onChange={(e) => setClearMandal(e.target.value)} className="mt-1 sm:w-64">
+              <option value="">All mandals ({allBatches.length})</option>
+              {batchMandals.map((m) => (
+                <option key={m} value={m}>
+                  {m} ({allBatches.filter((b) => b.mandal === m).length})
+                </option>
+              ))}
+            </Select>
+          </div>
+        )}
         <Label>Type <code className="rounded bg-slate-100 px-1 py-0.5 text-[11px]">{CLEAR_PHRASE}</code> to enable</Label>
         <Input value={phrase} onChange={(e) => setPhrase(e.target.value)} placeholder={CLEAR_PHRASE} />
         <Button
           variant="dangerSolid"
           className="mt-3 w-full sm:w-auto"
           onClick={handleClearAll}
-          disabled={phrase !== CLEAR_PHRASE || clearing}
+          disabled={phrase !== CLEAR_PHRASE || !clearTargets.length || clearing}
         >
-          {clearing ? 'Deleting…' : 'Delete all batches'}
+          {clearing ? 'Deleting…' : clearMandal ? `Delete ${clearTargets.length} ${clearMandal} batches` : 'Delete all batches'}
         </Button>
       </Card>
       )}
