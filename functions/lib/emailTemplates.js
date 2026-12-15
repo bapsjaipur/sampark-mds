@@ -122,9 +122,10 @@ function table(headers, rows) {
  */
 function buildDailyReport(stats, opts = {}) {
   const solo = opts.forVolunteer || null;
-  // When rendering a per-volunteer birthday email, rebuild each row's WhatsApp
-  // link with that volunteer's own name so {{volunteer}} in the template fills in.
-  if (solo && solo.name) {
+  const waVolunteerName = (solo && solo.name) || opts.volunteerName || '';
+  // When rendering a per-recipient birthday email, rebuild each row's WhatsApp
+  // link with that recipient's own name so {{volunteer}} in the template fills in.
+  if (waVolunteerName) {
     if (data.birthdayTemplate) {
       data = {
         ...data,
@@ -134,7 +135,7 @@ function buildDailyReport(stats, opts = {}) {
             mobile: p.mobile,
             template: data.birthdayTemplate,
             contact: p,
-            extra: { age: p.age, mandalGender: p.mandalGender, volunteerName: solo.name },
+            extra: { age: p.age, mandalGender: p.mandalGender, volunteerName: waVolunteerName },
           }),
         })),
       };
@@ -148,7 +149,7 @@ function buildDailyReport(stats, opts = {}) {
             mobile: p.mobile,
             template: data.anniversaryTemplate,
             contact: p,
-            extra: { years: p.years, mandalGender: p.mandalGender, volunteerName: solo.name },
+            extra: { years: p.years, mandalGender: p.mandalGender, volunteerName: waVolunteerName },
           }),
         })),
       };
@@ -266,9 +267,10 @@ function buildDailyReport(stats, opts = {}) {
  */
 function buildPostSabhaReport(report, opts = {}) {
   const solo = opts.forVolunteer || null;
-  // When rendering a per-volunteer birthday email, rebuild each row's WhatsApp
-  // link with that volunteer's own name so {{volunteer}} in the template fills in.
-  if (solo && solo.name) {
+  const waVolunteerName = (solo && solo.name) || opts.volunteerName || '';
+  // When rendering a per-recipient birthday email, rebuild each row's WhatsApp
+  // link with that recipient's own name so {{volunteer}} in the template fills in.
+  if (waVolunteerName) {
     if (data.birthdayTemplate) {
       data = {
         ...data,
@@ -278,7 +280,7 @@ function buildPostSabhaReport(report, opts = {}) {
             mobile: p.mobile,
             template: data.birthdayTemplate,
             contact: p,
-            extra: { age: p.age, mandalGender: p.mandalGender, volunteerName: solo.name },
+            extra: { age: p.age, mandalGender: p.mandalGender, volunteerName: waVolunteerName },
           }),
         })),
       };
@@ -292,7 +294,7 @@ function buildPostSabhaReport(report, opts = {}) {
             mobile: p.mobile,
             template: data.anniversaryTemplate,
             contact: p,
-            extra: { years: p.years, mandalGender: p.mandalGender, volunteerName: solo.name },
+            extra: { years: p.years, mandalGender: p.mandalGender, volunteerName: waVolunteerName },
           }),
         })),
       };
@@ -529,9 +531,10 @@ function waButton(url, label) {
  */
 function buildBirthdayReport(data, opts = {}) {
   const solo = opts.forVolunteer || null;
-  // When rendering a per-volunteer birthday email, rebuild each row's WhatsApp
-  // link with that volunteer's own name so {{volunteer}} in the template fills in.
-  if (solo && solo.name) {
+  const waVolunteerName = (solo && solo.name) || opts.volunteerName || '';
+  // When rendering a per-recipient birthday email, rebuild each row's WhatsApp
+  // link with that recipient's own name so {{volunteer}} in the template fills in.
+  if (waVolunteerName) {
     if (data.birthdayTemplate) {
       data = {
         ...data,
@@ -541,7 +544,7 @@ function buildBirthdayReport(data, opts = {}) {
             mobile: p.mobile,
             template: data.birthdayTemplate,
             contact: p,
-            extra: { age: p.age, mandalGender: p.mandalGender, volunteerName: solo.name },
+            extra: { age: p.age, mandalGender: p.mandalGender, volunteerName: waVolunteerName },
           }),
         })),
       };
@@ -555,7 +558,7 @@ function buildBirthdayReport(data, opts = {}) {
             mobile: p.mobile,
             template: data.anniversaryTemplate,
             contact: p,
-            extra: { years: p.years, mandalGender: p.mandalGender, volunteerName: solo.name },
+            extra: { years: p.years, mandalGender: p.mandalGender, volunteerName: waVolunteerName },
           }),
         })),
       };
@@ -749,9 +752,10 @@ function lastHeldLabel(row, fmt) {
  */
 function buildSabhaCoverageReport(data, opts = {}) {
   const solo = opts.forVolunteer || null;
-  // When rendering a per-volunteer birthday email, rebuild each row's WhatsApp
-  // link with that volunteer's own name so {{volunteer}} in the template fills in.
-  if (solo && solo.name) {
+  const waVolunteerName = (solo && solo.name) || opts.volunteerName || '';
+  // When rendering a per-recipient birthday email, rebuild each row's WhatsApp
+  // link with that recipient's own name so {{volunteer}} in the template fills in.
+  if (waVolunteerName) {
     if (data.birthdayTemplate) {
       data = {
         ...data,
@@ -761,7 +765,7 @@ function buildSabhaCoverageReport(data, opts = {}) {
             mobile: p.mobile,
             template: data.birthdayTemplate,
             contact: p,
-            extra: { age: p.age, mandalGender: p.mandalGender, volunteerName: solo.name },
+            extra: { age: p.age, mandalGender: p.mandalGender, volunteerName: waVolunteerName },
           }),
         })),
       };
@@ -775,7 +779,7 @@ function buildSabhaCoverageReport(data, opts = {}) {
             mobile: p.mobile,
             template: data.anniversaryTemplate,
             contact: p,
-            extra: { years: p.years, mandalGender: p.mandalGender, volunteerName: solo.name },
+            extra: { years: p.years, mandalGender: p.mandalGender, volunteerName: waVolunteerName },
           }),
         })),
       };

@@ -594,6 +594,9 @@ async function runBirthdaySummary({ now = new Date(), force = false } = {}) {
     const buckets = await resolveReportAudience(settings, {
       permission: 'receive_birthday_report', volunteers: mailable, excludeEmails: scopedEmails, emailType: 'birthday',
     });
+    const volunteerByEmail = new Map(
+      mailable.filter((v) => v.email).map((v) => [v.email.toLowerCase(), v]),
+    );
     results.admin = [];
     for (const bucket of buckets) {
       const scoped = bucket.mandals || null;
@@ -603,21 +606,28 @@ async function runBirthdaySummary({ now = new Date(), force = false } = {}) {
           || data.anniversaries.some((p) => p.mandal && set.has(String(p.mandal).toLowerCase()));
         if (!anyone) continue; // nobody to wish in this mandal today
       }
-      const { subject, html, text } = buildBirthdayReport(data, scoped ? { scopeMandals: scoped } : {});
       const pdf = scoped ? null : birthdayPdf(data);
-      /* eslint-disable no-await-in-loop */
-      const res = await queueMail({
-        to: bucket.emails,
-        subject,
-        html,
-        text,
-        attachments: pdf ? [pdf] : [],
-        kind: 'birthday',
-        meta: { date: data.dateKey, birthdays: data.birthdays.length, anniversaries: data.anniversaries.length, mandals: scoped || 'all' },
-        settings,
-      });
-      /* eslint-enable no-await-in-loop */
-      results.admin.push({ mandals: scoped || 'all', ...res });
+      for (const email of bucket.emails) {
+        const vol = volunteerByEmail.get(String(email).toLowerCase()) || null;
+        const volunteerName = vol?.name || 'BAPS Jaipur';
+        const { subject, html, text } = buildBirthdayReport(data, {
+          ...(scoped ? { scopeMandals: scoped } : {}),
+          volunteerName,
+        });
+        /* eslint-disable no-await-in-loop */
+        const res = await queueMail({
+          to: [email],
+          subject,
+          html,
+          text,
+          attachments: pdf ? [pdf] : [],
+          kind: 'birthday',
+          meta: { date: data.dateKey, birthdays: data.birthdays.length, anniversaries: data.anniversaries.length, mandals: scoped || 'all' },
+          settings,
+        });
+        /* eslint-enable no-await-in-loop */
+        results.admin.push({ mandals: scoped || 'all', email, ...res });
+      }
     }
   }
 
