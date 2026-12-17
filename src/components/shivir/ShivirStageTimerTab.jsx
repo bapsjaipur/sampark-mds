@@ -32,6 +32,44 @@ const THEMES = {
   saffron: { label: 'BAPS Saffron Stage', bg: 'bg-gradient-to-br from-slate-950 via-slate-900 to-orange-950 text-white', sub: 'text-orange-200/80', barBg: 'bg-slate-800' },
 };
 
+const INSTANT_MINUTE_TIMERS = [1, 2, 3, 4, 5, 6];
+const INSTANT_POPULAR_TIMERS = [
+  { label: '0:10', mins: 10 },
+  { label: '0:15', mins: 15 },
+  { label: '0:20', mins: 20 },
+  { label: '0:25', mins: 25 },
+  { label: '0:30', mins: 30 },
+  { label: '0:40', mins: 40 },
+  { label: '1:00', mins: 60 },
+  { label: '1:15', mins: 75 },
+  { label: '1:30', mins: 90 },
+  { label: '1:45', mins: 105 },
+];
+
+const INSTANT_CLOCKS = [
+  { key: 'clock-24-hm', label: 'Clock (24h) HH:MM' },
+  { key: 'clock-24-hms', label: 'Clock (24h) HH:MM:SS' },
+  { key: 'clock-12-hm', label: 'Clock (12h) HH:MM' },
+  { key: 'clock-12-hms', label: 'Clock (12h) HH:MM:SS' },
+];
+
+function formatClockByMode(nowMs, mode) {
+  const d = new Date(nowMs);
+  if (mode === 'clock-24-hm') {
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  }
+  if (mode === 'clock-24-hms') {
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+  }
+  if (mode === 'clock-12-hm') {
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
+  }
+  if (mode === 'clock-12-hms') {
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
+  }
+  return '';
+}
+
 function formatMMSS(totalSeconds) {
   const neg = totalSeconds < 0;
   const abs = Math.abs(Math.floor(totalSeconds));
@@ -79,6 +117,7 @@ export default function ShivirStageTimerTab({ shivir, timerState, agenda, canMan
     startedAtMs: 0,
     warnSec: 180,
     theme: 'dark',
+    displayMode: 'countdown',
     blackout: false,
     message: '',
     messageFlash: false,
@@ -223,6 +262,20 @@ export default function ShivirStageTimerTab({ shivir, timerState, agenda, canMan
 
   const themeCfg = THEMES[state.theme] || THEMES.dark;
   const realClock = new Date(nowMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const isClockMode = String(state.displayMode || 'countdown').startsWith('clock-');
+  const startInstantTimer = (mins, label) => {
+    const dur = mins * 60;
+    pushUpdate({
+      displayMode: 'countdown',
+      title: label || `${mins} Min Timer`,
+      speaker: '',
+      durationSec: dur,
+      remainingOnPauseSec: dur,
+      status: 'running',
+      startedAtMs: Date.now(),
+      blackout: false,
+    });
+  };
 
   const renderStageFace = (isFull = false) => {
     if (state.blackout) {
@@ -251,21 +304,35 @@ export default function ShivirStageTimerTab({ shivir, timerState, agenda, canMan
           </div>
         </div>
 
-        {/* Center: Giant Countdown + Flash Message */}
+        {/* Center: Giant Countdown OR Live Clock + Flash Message */}
         <div className="my-auto flex flex-col items-center justify-center text-center">
-          <div
-            className={cn(
-              'font-mono font-extrabold leading-none tracking-tight select-none',
-              clockColorClass,
-              isFull ? 'text-[18vw] sm:text-[14vw]' : 'text-5xl sm:text-6xl'
-            )}
-          >
-            {formatMMSS(remainingSec)}
-          </div>
-          {remainingSec <= 0 && (
-            <span className={cn('mt-2 rounded-full bg-rose-600 px-3 py-0.5 font-bold uppercase tracking-wider text-white', isFull ? 'text-sm' : 'text-[10px]')}>
-              Time Up (Overrun)
-            </span>
+          {isClockMode ? (
+            <div
+              className={cn(
+                'font-mono font-extrabold leading-none tracking-tight select-none',
+                state.theme === 'light' ? 'text-slate-900' : 'text-white',
+                isFull ? 'text-[14vw] sm:text-[11vw]' : 'text-4xl sm:text-5xl'
+              )}
+            >
+              {formatClockByMode(nowMs, state.displayMode)}
+            </div>
+          ) : (
+            <>
+              <div
+                className={cn(
+                  'font-mono font-extrabold leading-none tracking-tight select-none',
+                  clockColorClass,
+                  isFull ? 'text-[18vw] sm:text-[14vw]' : 'text-5xl sm:text-6xl'
+                )}
+              >
+                {formatMMSS(remainingSec)}
+              </div>
+              {remainingSec <= 0 && (
+                <span className={cn('mt-2 rounded-full bg-rose-600 px-3 py-0.5 font-bold uppercase tracking-wider text-white', isFull ? 'text-sm' : 'text-[10px]')}>
+                  Time Up (Overrun)
+                </span>
+              )}
+            </>
           )}
 
           {state.message && (
@@ -458,6 +525,74 @@ export default function ShivirStageTimerTab({ shivir, timerState, agenda, canMan
             </form>
           </Card>
         </div>
+      )}
+
+      {/* Instant Clocks & Instant Timers (stagetimer.io style) */}
+      {canManage && (
+        <Card className="p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-sm font-semibold text-slate-900">Instant Clocks &amp; Quick Timers</h4>
+            {isClockMode && (
+              <Button size="sm" variant="secondary" onClick={() => pushUpdate({ displayMode: 'countdown' })}>
+                Switch Back to Countdown
+              </Button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3 text-xs">
+            <div>
+              <p className="mb-1.5 font-semibold text-slate-600">Minute Intervals (Auto-Start)</p>
+              <div className="flex flex-wrap gap-1.5">
+                {INSTANT_MINUTE_TIMERS.map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => startInstantTimer(m, `0:0${m} Timer`)}
+                    className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono font-semibold text-slate-700 hover:border-orange-400 hover:bg-orange-50 hover:text-orange-700"
+                  >
+                    0:0{m}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <p className="mb-1.5 font-semibold text-slate-600">Popular Durations (Auto-Start)</p>
+              <div className="flex flex-wrap gap-1.5">
+                {INSTANT_POPULAR_TIMERS.map((t) => (
+                  <button
+                    key={t.label}
+                    type="button"
+                    onClick={() => startInstantTimer(t.mins, `${t.label} Timer`)}
+                    className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono font-semibold text-slate-700 hover:border-orange-400 hover:bg-orange-50 hover:text-orange-700"
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <p className="mb-1.5 font-semibold text-slate-600">Instant Stage Clocks</p>
+              <div className="flex flex-wrap gap-1.5">
+                {INSTANT_CLOCKS.map((c) => (
+                  <button
+                    key={c.key}
+                    type="button"
+                    onClick={() => pushUpdate({ displayMode: c.key, blackout: false })}
+                    className={cn(
+                      'rounded border px-2.5 py-1 font-medium transition-colors',
+                      state.displayMode === c.key
+                        ? 'border-orange-500 bg-orange-600 text-white'
+                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-orange-400 hover:bg-orange-50'
+                    )}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </Card>
       )}
 
       {/* Load Directly from Agenda & Cue Sheet */}
