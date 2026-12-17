@@ -11,6 +11,7 @@ import Modal from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Input, Select } from '../ui/Input';
 import { getQrPayload } from '../../services/shivirService';
+import PrintGuideTip from './PrintGuideTip';
 import { useToast } from '../../contexts/ToastContext';
 
 const SHEET_PRESETS = {
@@ -445,7 +446,9 @@ export default function QrStickerStudioModal({ open, onClose, shivir, roster }) 
             />
           </div>
           <div>
-            <label className="block text-[10px] font-medium text-slate-500">Margin X ({cfg.unit})</label>
+            <label className="flex items-center text-[10px] font-medium text-slate-500">
+              Margin X ({cfg.unit}) <PrintGuideTip type="margin" />
+            </label>
             <Input
               type="number"
               step="0.1"
@@ -455,7 +458,9 @@ export default function QrStickerStudioModal({ open, onClose, shivir, roster }) 
             />
           </div>
           <div>
-            <label className="block text-[10px] font-medium text-slate-500">Margin Y ({cfg.unit})</label>
+            <label className="flex items-center text-[10px] font-medium text-slate-500">
+              Margin Y ({cfg.unit}) <PrintGuideTip type="margin" />
+            </label>
             <Input
               type="number"
               step="0.1"
@@ -465,7 +470,9 @@ export default function QrStickerStudioModal({ open, onClose, shivir, roster }) 
             />
           </div>
           <div>
-            <label className="block text-[10px] font-medium text-slate-500">Gap X ({cfg.unit})</label>
+            <label className="flex items-center text-[10px] font-medium text-slate-500">
+              Gap X ({cfg.unit}) <PrintGuideTip type="gap" />
+            </label>
             <Input
               type="number"
               step="0.1"
@@ -475,7 +482,9 @@ export default function QrStickerStudioModal({ open, onClose, shivir, roster }) 
             />
           </div>
           <div>
-            <label className="block text-[10px] font-medium text-slate-500">Gap Y ({cfg.unit})</label>
+            <label className="flex items-center text-[10px] font-medium text-slate-500">
+              Gap Y ({cfg.unit}) <PrintGuideTip type="gap" />
+            </label>
             <Input
               type="number"
               step="0.1"
