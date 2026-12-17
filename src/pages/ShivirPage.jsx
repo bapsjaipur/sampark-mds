@@ -40,6 +40,7 @@ import {
   loadOfflineQueue,
 } from '../lib/shivirOffline';
 import { useToast } from '../contexts/ToastContext';
+import { confirmDialog } from '../components/ui/ConfirmHost';
 import { cn } from '../lib/cn';
 
 const TABS = [
@@ -242,13 +243,13 @@ export default function ShivirPage() {
 
   const handleDeleteShivir = async () => {
     if (!selectedShivir) return;
-    if (
-      !window.confirm(
-        `Permanently delete "${selectedShivir.title} (${selectedShivir.year})" along with all its sessions, roster, attendance, and agenda? This cannot be undone.`
-      )
-    ) {
-      return;
-    }
+    const ok = await confirmDialog({
+      title: `Delete "${selectedShivir.title} (${selectedShivir.year})"?`,
+      message: 'This will permanently erase all sessions, roster, attendance, and agenda for this Shivir.',
+      confirmText: 'Delete Shivir',
+      tone: 'danger',
+    });
+    if (!ok) return;
     try {
       const deletedId = selectedShivir.id;
       await deleteShivir(deletedId);
@@ -405,7 +406,7 @@ export default function ShivirPage() {
 
           {/* Sub-Tab Navigation (hidden for Shivir Attendance-only volunteers for a focused QR-only UI) */}
           {!isAttendanceOnly && (
-            <div className="flex gap-1 overflow-x-auto border-b border-slate-200 pb-px">
+            <div className="flex gap-1 overflow-x-auto border-b border-slate-200 pb-px [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden md:flex-wrap md:overflow-visible">
               {TABS.map((t) => {
                 if (t.key === 'scanner' && !canScan) return null;
                 if (t.key === 'settings' && !canManage) return null;
@@ -416,7 +417,7 @@ export default function ShivirPage() {
                     key={t.key}
                     onClick={() => setActiveTab(t.key)}
                     className={cn(
-                      'flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3.5 py-2.5 text-xs font-semibold transition-colors',
+                      'flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 text-xs font-semibold transition-colors',
                       active
                         ? 'border-orange-600 text-orange-600'
                         : 'border-transparent text-slate-500 hover:text-slate-800'

@@ -12,6 +12,7 @@ import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { Input, Select } from '../ui/Input';
 import Modal from '../ui/Modal';
+import { confirmDialog } from '../ui/ConfirmHost';
 import { markShivirAttendance, unmarkShivirAttendance } from '../../services/shivirService';
 import {
   playSuccessBeep,
@@ -793,10 +794,14 @@ export default function ShivirScannerTab({
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => {
-                            if (window.confirm(`Undo attendance for ${row.uniqueId}?`)) {
-                              handleUndoAttendance(row.uniqueId);
-                            }
+                          onClick={async () => {
+                            const ok = await confirmDialog({
+                              title: `Undo attendance for ${row.uniqueId}?`,
+                              message: `Remove ${row.person?.fullName || row.uniqueId} from ${currentSession?.sessionId || 'this session'}.`,
+                              confirmText: 'Undo Mark',
+                              tone: 'danger',
+                            });
+                            if (ok) handleUndoAttendance(row.uniqueId);
                           }}
                           title="Undo / Remove attendance mark"
                         >

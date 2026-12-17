@@ -13,6 +13,7 @@ import {
   scaffoldDefaultSessions,
 } from '../../services/shivirService';
 import { useToast } from '../../contexts/ToastContext';
+import { confirmDialog } from '../ui/ConfirmHost';
 import { cn } from '../../lib/cn';
 
 export default function ShivirSessionsTab({ shivir, sessions, canManage }) {
@@ -107,7 +108,13 @@ export default function ShivirSessionsTab({ shivir, sessions, canManage }) {
   };
 
   const handleDelete = async (s) => {
-    if (!window.confirm(`Delete session ${s.sessionId} (${s.sessionName})?`)) return;
+    const ok = await confirmDialog({
+      title: `Delete session ${s.sessionId}?`,
+      message: `Remove "${s.sessionName}" from this Shivir.`,
+      confirmText: 'Delete',
+      tone: 'danger',
+    });
+    if (!ok) return;
     try {
       await deleteShivirSession(shivir.id, s.id);
       showToast({ type: 'info', message: `Session ${s.sessionId} deleted.` });

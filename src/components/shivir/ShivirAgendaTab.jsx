@@ -20,6 +20,7 @@ import {
   deleteShivirAgendaItem,
 } from '../../services/shivirService';
 import { useToast } from '../../contexts/ToastContext';
+import { confirmDialog } from '../ui/ConfirmHost';
 
 const DEPT_FILTER_OPTIONS = [
   { key: 'all', label: 'Master Cue Sheet (All Departments)' },
@@ -115,7 +116,13 @@ export default function ShivirAgendaTab({ shivir, sessions, agenda, canManage })
   };
 
   const handleDelete = async (item) => {
-    if (!window.confirm(`Delete agenda item "${item.title}"?`)) return;
+    const ok = await confirmDialog({
+      title: `Delete agenda item?`,
+      message: `Remove "${item.title}" from the cue sheet.`,
+      confirmText: 'Delete',
+      tone: 'danger',
+    });
+    if (!ok) return;
     try {
       await deleteShivirAgendaItem(shivir.id, item.id);
       showToast({ type: 'info', message: 'Agenda item deleted.' });

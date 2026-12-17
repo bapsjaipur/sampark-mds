@@ -15,6 +15,7 @@ import {
 } from '../../services/shivirService';
 import { removeSingleOfflineScan } from '../../lib/shivirOffline';
 import { useToast } from '../../contexts/ToastContext';
+import { confirmDialog } from '../ui/ConfirmHost';
 import { cn } from '../../lib/cn';
 
 function buildWhatsAppUrl(person, shivir, session) {
@@ -225,7 +226,13 @@ export default function ShivirDashboardTab({ shivir, shivirs = [], sessions, ros
     if (!canMark) return;
     const uid = String(person.uniqueId).toUpperCase();
     if (isCurrentlyPresent) {
-      if (!window.confirm(`Undo attendance for ${person.fullName} (${uid}) in ${session.sessionId}?`)) return;
+      const ok = await confirmDialog({
+        title: `Undo attendance for ${person.fullName}?`,
+        message: `Remove ${uid} from session ${session.sessionId} (${session.sessionName}).`,
+        confirmText: 'Undo Mark',
+        tone: 'danger',
+      });
+      if (!ok) return;
       removeSingleOfflineScan(shivir.id, session.id, uid);
       try {
         await unmarkShivirAttendance(shivir.id, session.id, uid);

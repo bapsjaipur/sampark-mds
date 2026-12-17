@@ -24,6 +24,7 @@ import {
 } from '../../services/shivirService';
 import { saveShivirCache } from '../../lib/shivirOffline';
 import { useToast } from '../../contexts/ToastContext';
+import { confirmDialog } from '../ui/ConfirmHost';
 
 function normalizeKey(k) {
   return String(k || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -367,7 +368,13 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
   };
 
   const handleDelete = async (member) => {
-    if (!window.confirm(`Remove ${member.fullName} (${member.uniqueId}) from this Shivir roster?`)) return;
+    const ok = await confirmDialog({
+      title: `Remove ${member.fullName}?`,
+      message: `Remove ${member.uniqueId} from this Shivir roster.`,
+      confirmText: 'Remove',
+      tone: 'danger',
+    });
+    if (!ok) return;
     try {
       await deleteRosterMember(shivir.id, member.uniqueId);
       showToast({ type: 'info', message: `Removed ${member.uniqueId}.` });
@@ -378,13 +385,13 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
 
   const handleClearRoster = async () => {
     if (!roster.length) return;
-    if (
-      !window.confirm(
-        `Erase ALL ${roster.length} imported roster records from "${shivir?.title}"? This will clear the Excel database for this Shivir so you can re-import fresh data.`
-      )
-    ) {
-      return;
-    }
+    const ok = await confirmDialog({
+      title: `Erase all ${roster.length} roster records?`,
+      message: `This will clear the imported Excel database from "${shivir?.title}" so you can re-import fresh data.`,
+      confirmText: 'Erase All',
+      tone: 'danger',
+    });
+    if (!ok) return;
     setClearing(true);
     try {
       const count = await clearShivirRoster(shivir.id);
