@@ -6,7 +6,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import QRCode from 'qrcode';
 import jsPDF from 'jspdf';
-import { Printer, RotateCcw, QrCode } from 'lucide-react';
+import { Printer, RotateCcw, QrCode, ExternalLink } from 'lucide-react';
 import Modal from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Input, Select } from '../ui/Input';
@@ -68,6 +68,7 @@ export default function QrStickerStudioModal({ open, onClose, shivir, roster }) 
   const [sampleQr, setSampleQr] = useState('');
   const [generating, setGenerating] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [previewingSheet, setPreviewingSheet] = useState(false);
   const [poolMode, setPoolMode] = useState('roster'); // 'roster' | 'blank_pool'
   const [poolPrefix, setPoolPrefix] = useState('QR-');
   const [poolStart, setPoolStart] = useState(1);
@@ -166,6 +167,126 @@ export default function QrStickerStudioModal({ open, onClose, shivir, roster }) 
     return { cols, rows, perPage, totalPages };
   }, [sheetMm, dimsMm, activeItems.length]);
 
+  const buildStickerDoc = async (list, { showMarginGuide = false } = {}) => {
+    const doc = new jsPDF({
+      unit: 'mm',
+      format: [sheetMm.w, sheetMm.h],
+      orientation: sheetMm.w > sheetMm.h ? 'landscape' : 'portrait',
+      compress: false, // Zero compression for high-DPI sharp QR stickers
+    });
+
+    const { cols, perPage } = grid;
+    const { stickerW, stickerH, qrSize, marginX, marginY, gapX, gapY } = dimsMm;
+
+    for (let i = 0; i < list.length; i++) {
+      if (i % 25 === 0) {
+        setProgress(i + 1);
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      const idxOnPage = i % perPage;
+      if (i > 0 && idxOnPage === 0) doc.addPage([sheetMm.w, sheetMm.h]);
+
+      if (idxOnPage === 0) {
+        // Solid white full-sheet background so CorelDRAW reads exact sheet size
+        doc.setFillColor(255, 255, 255);
+        doc.rect(0, 0, sheetMm.w, sheetMm.h, 'F');
+        if (showMarginGuide) {
+          doc.setDrawColor(56, 189, 248);
+          doc.setLineDashPattern([2, 2], 0);
+          doc.rect(marginX, marginY, sheetMm.w - marginX * 2, sheetMm.h - marginY * 2);
+          doc.setLineDashPattern([], 0);
+        }
+      }
+
+      const col = idxOnPage % cols;
+      const row = Math.floor(idxOnPage / cols);
+      const x = marginX + col * (stickerW + gapX);
+      const y = marginY + row * (stickerH + gapY);
+
+      if (cfg.cutBorder) {
+        doc.setDrawColor(15, 23, 42);
+        doc.setLineWidth(0.15);
+        const len = 2;
+        const off = 0.4;
+        doc.line(x - off - len, y, x - off, y);
+        doc.line(x, y - off - len, x, y - off);
+        doc.line(x + stickerW + off, y, x + stickerW + off + len, y);
+        doc.line(x + stickerW, y - off - len, x + stickerW, y - off);
+        doc.line(x - off - len, y + stickerH, x - off, y + stickerH);
+        doc.line(x, y + stickerH + off, x, y + stickerH + off + len);
+        doc.line(x + stickerW + off, y + stickerH, x + stickerW + off + len, y + stickerH);
+        doc.line(x + stickerW, y + stickerH + off, x + stickerW, y + stickerH + off + len);
+      }
+
+      const person = list[i];
+      const qrPayload = person._isBlankPool
+        ? person.uniqueId
+        : getQrPayload(person, shivir);
+      const qrUrl = await QRCode.toDataURL(qrPayload, {
+        width: 600,
+        margin: 1,
+        errorCorrectionLevel: 'M',
+      });
+
+      const qrX = x + (stickerW - qrSize) / 2;
+      const topPad = cfg.showUniqueId || cfg.showName ? 1.5 : (stickerH - qrSize) / 2;
+      const qrY = y + Math.max(1, topPad);
+      doc.addImage(qrUrl, 'PNG', qrX, qrY, qrSize, qrSize, undefined, 'NONE');
+
+      if (cfg.showUniqueId) {
+        doc.setTextColor(15, 23, 42);
+        doc.setFont('helvetica', 'bold');
+        let pt = Number(cfg.idFontSize) || 8.5;
+        doc.setFontSize(pt);
+        const uidStr = String(person.uniqueId || '');
+        while (pt > 5 && doc.getTextWidth(uidStr) > stickerW - 2) {
+          pt -= 0.5;
+          doc.setFontSize(pt);
+        }
+        doc.text(uidStr, x + stickerW / 2, qrY + qrSize + 3.5, { align: 'center' });
+      }
+
+      if (cfg.showName && person.fullName) {
+        doc.setTextColor(71, 85, 105);
+        doc.setFont('helvetica', 'normal');
+        let pt = 6.5;
+        doc.setFontSize(pt);
+        let nameStr = String(person.fullName).trim();
+        while (pt > 4.5 && doc.getTextWidth(nameStr) > stickerW - 2) {
+          pt -= 0.5;
+          doc.setFontSize(pt);
+        }
+        if (doc.getTextWidth(nameStr) > stickerW - 2) {
+          while (nameStr.length > 3 && doc.getTextWidth(`${nameStr}…`) > stickerW - 2) {
+            nameStr = nameStr.slice(0, -1);
+          }
+          nameStr = `${nameStr}…`;
+        }
+        const nameY = cfg.showUniqueId ? qrY + qrSize + 6.5 : qrY + qrSize + 3.5;
+        doc.text(nameStr, x + stickerW / 2, nameY, { align: 'center' });
+      }
+    }
+    return doc;
+  };
+
+  const handlePreviewOneSheet = async () => {
+    if (!activeItems.length) {
+      showToast({ type: 'info', message: 'No items to preview.' });
+      return;
+    }
+    setPreviewingSheet(true);
+    try {
+      const sampleList = activeItems.slice(0, grid.perPage);
+      const doc = await buildStickerDoc(sampleList, { showMarginGuide: true });
+      const blobUrl = doc.output('bloburl');
+      window.open(blobUrl, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      showToast({ type: 'error', message: `Preview failed: ${err?.message || err}` });
+    } finally {
+      setPreviewingSheet(false);
+    }
+  };
+
   const handleGeneratePDF = async () => {
     if (!activeItems.length) {
       showToast({ type: 'info', message: 'No items to print.' });
@@ -174,99 +295,7 @@ export default function QrStickerStudioModal({ open, onClose, shivir, roster }) 
     setGenerating(true);
     setProgress(0);
     try {
-      const doc = new jsPDF({
-        unit: 'mm',
-        format: [sheetMm.w, sheetMm.h],
-        orientation: sheetMm.w > sheetMm.h ? 'landscape' : 'portrait',
-        compress: false, // Zero compression for high-DPI sharp QR stickers
-      });
-
-      const { cols, perPage } = grid;
-      const { stickerW, stickerH, qrSize, marginX, marginY, gapX, gapY } = dimsMm;
-
-      for (let i = 0; i < activeItems.length; i++) {
-        if (i % 25 === 0) {
-          setProgress(i + 1);
-          await new Promise((r) => setTimeout(r, 0));
-        }
-        const idxOnPage = i % perPage;
-        if (i > 0 && idxOnPage === 0) doc.addPage([sheetMm.w, sheetMm.h]);
-
-        if (idxOnPage === 0) {
-          // Solid white full-sheet background so CorelDRAW reads exact sheet size
-          doc.setFillColor(255, 255, 255);
-          doc.rect(0, 0, sheetMm.w, sheetMm.h, 'F');
-        }
-
-        const col = idxOnPage % cols;
-        const row = Math.floor(idxOnPage / cols);
-        const x = marginX + col * (stickerW + gapX);
-        const y = marginY + row * (stickerH + gapY);
-
-        if (cfg.cutBorder) {
-          doc.setDrawColor(15, 23, 42);
-          doc.setLineWidth(0.15);
-          const len = 2;
-          const off = 0.4;
-          doc.line(x - off - len, y, x - off, y);
-          doc.line(x, y - off - len, x, y - off);
-          doc.line(x + stickerW + off, y, x + stickerW + off + len, y);
-          doc.line(x + stickerW, y - off - len, x + stickerW, y - off);
-          doc.line(x - off - len, y + stickerH, x - off, y + stickerH);
-          doc.line(x, y + stickerH + off, x, y + stickerH + off + len);
-          doc.line(x + stickerW + off, y + stickerH, x + stickerW + off + len, y + stickerH);
-          doc.line(x + stickerW, y + stickerH + off, x + stickerW, y + stickerH + off + len);
-        }
-
-        const person = activeItems[i];
-        const qrPayload = person._isBlankPool
-          ? person.uniqueId
-          : getQrPayload(person, shivir);
-        const qrUrl = await QRCode.toDataURL(qrPayload, {
-          width: 600,
-          margin: 1,
-          errorCorrectionLevel: 'M',
-        });
-
-        const qrX = x + (stickerW - qrSize) / 2;
-        const topPad = cfg.showUniqueId || cfg.showName ? 1.5 : (stickerH - qrSize) / 2;
-        const qrY = y + Math.max(1, topPad);
-        doc.addImage(qrUrl, 'PNG', qrX, qrY, qrSize, qrSize, undefined, 'NONE');
-
-        if (cfg.showUniqueId) {
-          doc.setTextColor(15, 23, 42);
-          doc.setFont('helvetica', 'bold');
-          let pt = Number(cfg.idFontSize) || 8.5;
-          doc.setFontSize(pt);
-          const uidStr = String(person.uniqueId || '');
-          while (pt > 5 && doc.getTextWidth(uidStr) > stickerW - 2) {
-            pt -= 0.5;
-            doc.setFontSize(pt);
-          }
-          doc.text(uidStr, x + stickerW / 2, qrY + qrSize + 3.5, { align: 'center' });
-        }
-
-        if (cfg.showName && person.fullName) {
-          doc.setTextColor(71, 85, 105);
-          doc.setFont('helvetica', 'normal');
-          let pt = 6.5;
-          doc.setFontSize(pt);
-          let nameStr = String(person.fullName).trim();
-          while (pt > 4.5 && doc.getTextWidth(nameStr) > stickerW - 2) {
-            pt -= 0.5;
-            doc.setFontSize(pt);
-          }
-          if (doc.getTextWidth(nameStr) > stickerW - 2) {
-            while (nameStr.length > 3 && doc.getTextWidth(`${nameStr}…`) > stickerW - 2) {
-              nameStr = nameStr.slice(0, -1);
-            }
-            nameStr = `${nameStr}…`;
-          }
-          const nameY = cfg.showUniqueId ? qrY + qrSize + 6.5 : qrY + qrSize + 3.5;
-          doc.text(nameStr, x + stickerW / 2, nameY, { align: 'center' });
-        }
-      }
-
+      const doc = await buildStickerDoc(activeItems, { showMarginGuide: false });
       doc.save(`Shivir_${shivir?.year || ''}_QR_Stickers_${activeItems.length}.pdf`);
       showToast({
         type: 'success',
@@ -582,8 +611,12 @@ export default function QrStickerStudioModal({ open, onClose, shivir, roster }) 
           <Button size="sm" variant="ghost" onClick={() => setCfg(DEFAULT_CFG)}>
             <RotateCcw className="h-3.5 w-3.5" /> Reset Defaults
           </Button>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button variant="secondary" onClick={onClose}>Close</Button>
+            <Button variant="secondary" onClick={handlePreviewOneSheet} disabled={previewingSheet || !activeItems.length}>
+              <ExternalLink className="h-4 w-4 text-sky-600" />
+              {previewingSheet ? 'Opening…' : 'Preview 1 Sheet (New Tab)'}
+            </Button>
             <Button variant="accent" onClick={handleGeneratePDF} disabled={generating || !activeItems.length}>
               <Printer className="h-4 w-4" />
               {generating ? `Building ${progress}/${activeItems.length}…` : `Generate ${activeItems.length} QR Stickers PDF`}
