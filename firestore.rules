@@ -1072,6 +1072,11 @@ service cloud.firestore {
         allow read: if volunteerExists() && canReadShivir();
         allow create, update, delete: if volunteerExists() && isShivirAdmin();
       }
+
+      match /stageTimer/{docId} {
+        allow read: if volunteerExists() && canReadShivir();
+        allow create, update, delete: if volunteerExists() && isShivirAdmin();
+      }
     }
   }
 }

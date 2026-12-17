@@ -418,6 +418,30 @@ export async function saveShivirAgendaBatch(shivirId, items) {
   await batch.commit();
 }
 
+/** Subscribe to real-time Stage Timer document (1 doc for all connected screens) */
+export function subscribeShivirStageTimer(shivirId, onData, onError) {
+  if (!shivirId) return () => {};
+  return onSnapshot(
+    doc(db, SHIVIRS_COL, shivirId, 'stageTimer', 'live'),
+    (snap) => {
+      onData(snap.exists() ? snap.data() : null);
+    },
+    onError
+  );
+}
+
+/** Update live Stage Timer state */
+export async function updateShivirStageTimer(shivirId, patch) {
+  await setDoc(
+    doc(db, SHIVIRS_COL, shivirId, 'stageTimer', 'live'),
+    {
+      ...patch,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+}
+
 /** Subscribe to live Attendance_Log of a Shivir */
 export function subscribeShivirAttendance(shivirId, onData, onError) {
   if (!shivirId) return () => {};

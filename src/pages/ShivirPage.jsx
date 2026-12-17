@@ -7,7 +7,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Plus, Edit2, LayoutDashboard, QrCode, Users, Clock,
-  FileBarChart2, Wifi, WifiOff, RefreshCw, Sparkles, MapPin, Calendar, ListOrdered, BookOpen, Settings, Trash2,
+  FileBarChart2, Wifi, WifiOff, RefreshCw, Sparkles, MapPin, Calendar, ListOrdered, BookOpen, Settings, Trash2, Timer,
 } from 'lucide-react';
 import { useAuth } from '../hooks/usePermissions';
 import { Card } from '../components/ui/Card';
@@ -23,6 +23,7 @@ import ShivirAgendaTab from '../components/shivir/ShivirAgendaTab';
 import ShivirReportsTab from '../components/shivir/ShivirReportsTab';
 import ShivirGuideTestTab from '../components/shivir/ShivirGuideTestTab';
 import ShivirSettingsTab from '../components/shivir/ShivirSettingsTab';
+import ShivirStageTimerTab from '../components/shivir/ShivirStageTimerTab';
 import {
   subscribeShivirs,
   createShivir,
@@ -32,6 +33,7 @@ import {
   subscribeShivirRoster,
   subscribeShivirAttendance,
   subscribeShivirAgenda,
+  subscribeShivirStageTimer,
   syncOfflineShivirQueue,
 } from '../services/shivirService';
 import {
@@ -49,6 +51,7 @@ const TABS = [
   { key: 'roster', label: 'Roster & ID Cards', icon: Users },
   { key: 'sessions', label: 'Sessions & Timings', icon: Clock },
   { key: 'agenda', label: 'Agenda & Cue Sheet', icon: ListOrdered },
+  { key: 'timer', label: 'Stage Timer', icon: Timer },
   { key: 'reports', label: 'Reports & Export', icon: FileBarChart2 },
   { key: 'guide', label: 'Guide & Test', icon: BookOpen },
   { key: 'settings', label: 'Settings', icon: Settings },
@@ -84,6 +87,7 @@ export default function ShivirPage() {
   const [roster, setRoster] = useState([]);
   const [attendance, setAttendance] = useState([]);
   const [agenda, setAgenda] = useState([]);
+  const [timerState, setTimerState] = useState(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingShivir, setEditingShivir] = useState(null);
@@ -185,6 +189,7 @@ export default function ShivirPage() {
       setRoster([]);
       setAttendance([]);
       setAgenda([]);
+      setTimerState(null);
       return;
     }
     const u1 = subscribeShivirSessions(selectedShivirId, (rows) => {
@@ -202,11 +207,15 @@ export default function ShivirPage() {
     const u4 = subscribeShivirAgenda(selectedShivirId, (rows) => {
       setAgenda(rows);
     });
+    const u5 = subscribeShivirStageTimer(selectedShivirId, (data) => {
+      setTimerState(data);
+    });
     return () => {
       u1();
       u2();
       u3();
       u4();
+      u5();
     };
   }, [selectedShivirId]);
 
@@ -478,6 +487,14 @@ export default function ShivirPage() {
                 <ShivirAgendaTab
                   shivir={selectedShivir}
                   sessions={sessions}
+                  agenda={agenda}
+                  canManage={canManage}
+                />
+              )}
+              {activeTab === 'timer' && (
+                <ShivirStageTimerTab
+                  shivir={selectedShivir}
+                  timerState={timerState}
                   agenda={agenda}
                   canManage={canManage}
                 />
