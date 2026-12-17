@@ -81,6 +81,7 @@ export default function ShivirPage() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingShivir, setEditingShivir] = useState(null);
+  const [firestoreError, setFirestoreError] = useState('');
 
   // Network & Offline Sync State
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
@@ -88,8 +89,15 @@ export default function ShivirPage() {
   const [syncing, setSyncing] = useState(false);
 
   const refreshQueue = useCallback(() => {
-    setOfflineQueue(loadOfflineQueue());
+    const next = loadOfflineQueue();
+    setOfflineQueue((prev) => {
+      if (prev.length === 0 && next.length === 0) return prev;
+      if (prev.length === next.length && JSON.stringify(prev) === JSON.stringify(next)) return prev;
+      return next;
+    });
   }, []);
+
+  const closeShivirModal = useCallback(() => setModalOpen(false), []);
 
   const handleSyncNow = useCallback(async () => {
     setSyncing(true);
@@ -141,6 +149,11 @@ export default function ShivirPage() {
       },
       (err) => {
         console.warn('[ShivirPage] subscribeShivirs error:', err?.message || err);
+        if (err?.code === 'permission-denied') {
+          setFirestoreError('Firestore refused Shivir access. Run "firebase deploy --only firestore:rules" to deploy the new Shivir rules.');
+        } else {
+          setFirestoreError(err?.message || 'Could not load Shivirs.');
+        }
       }
     );
     return unsub;
@@ -225,6 +238,11 @@ export default function ShivirPage() {
   return (
     <div className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6 sm:py-8">
       {/* Header */}
+      {firestoreError && (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
+          <strong>Firestore Notice:</strong> {firestoreError}
+        </div>
+      )}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
@@ -434,7 +452,7 @@ export default function ShivirPage() {
 
       <ShivirModal
         open={modalOpen}
-        onClose={() => setModalOpen(false)}
+        onClose={closeShivirModal}
         initial={editingShivir}
         onSave={handleSaveShivir}
       />

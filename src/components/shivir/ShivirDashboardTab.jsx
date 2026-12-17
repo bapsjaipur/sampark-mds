@@ -1,5 +1,5 @@
 // src/components/shivir/ShivirDashboardTab.jsx
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   Users, UserCheck, CalendarCheck, Percent, Search,
   Check, Minus, UserX, Layers, MapPin, Filter, MessageCircle, GitCompare,
@@ -48,6 +48,13 @@ export default function ShivirDashboardTab({ shivir, shivirs = [], sessions, ros
   const [sessionFocus, setSessionFocus] = useState(() => sessions.find((s) => s.isActive)?.id || sessions[0]?.id || 'all');
   const [absenteeOnly, setAbsenteeOnly] = useState(false);
   const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    const active = sessions.find((s) => s.isActive) || sessions[0];
+    if (active?.id && (sessionFocus === 'all' || !sessions.some((s) => s.id === sessionFocus))) {
+      setSessionFocus(active.id);
+    }
+  }, [sessions]);
 
   // Multi-Year Comparison state (loaded on-demand to preserve Firebase free-tier reads)
   const otherShivirs = useMemo(() => shivirs.filter((s) => s.id !== shivir?.id), [shivirs, shivir?.id]);
@@ -377,7 +384,7 @@ export default function ShivirDashboardTab({ shivir, shivirs = [], sessions, ros
           </Button>
         </div>
 
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-6">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-7">
           <div className="relative lg:col-span-2">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <Input
@@ -405,6 +412,12 @@ export default function ShivirDashboardTab({ shivir, shivirs = [], sessions, ros
             <option value="all">All Zones</option>
             {zoneOptions.map((z) => (
               <option key={z} value={z}>{z}</option>
+            ))}
+          </Select>
+          <Select value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)} className="text-xs">
+            <option value="all">All Seva Roles</option>
+            {roleOptions.map((r) => (
+              <option key={r} value={r}>{r}</option>
             ))}
           </Select>
           <Select value={gateFilter} onChange={(e) => setGateFilter(e.target.value)} className="text-xs">
