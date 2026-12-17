@@ -14,6 +14,7 @@ import {
 } from '../../services/shivirService';
 import { useToast } from '../../contexts/ToastContext';
 import { confirmDialog } from '../ui/ConfirmHost';
+import { getSessionWindowStatus } from '../../lib/shivirWindow';
 import { cn } from '../../lib/cn';
 
 export default function ShivirSessionsTab({ shivir, sessions, canManage }) {
@@ -28,6 +29,7 @@ export default function ShivirSessionsTab({ shivir, sessions, canManage }) {
   const [date, setDate] = useState('');
   const [startTime, setStartTime] = useState('09:00');
   const [endTime, setEndTime] = useState('12:00');
+  const [delayMins, setDelayMins] = useState(0);
   const [order, setOrder] = useState(1);
   const [targetMandals, setTargetMandals] = useState([]);
   const [saving, setSaving] = useState(false);
@@ -43,6 +45,7 @@ export default function ShivirSessionsTab({ shivir, sessions, canManage }) {
     setDate(shivir?.startDate || '');
     setStartTime('09:00');
     setEndTime('12:00');
+    setDelayMins(0);
     setOrder(nextNum);
     setTargetMandals([]);
     setModalOpen(true);
@@ -56,6 +59,7 @@ export default function ShivirSessionsTab({ shivir, sessions, canManage }) {
     setDate(s.date || '');
     setStartTime(s.startTime || '');
     setEndTime(s.endTime || '');
+    setDelayMins(Number(s.delayMins) || 0);
     setOrder(s.order || 1);
     setTargetMandals(Array.isArray(s.targetMandals) ? s.targetMandals : []);
     setModalOpen(true);
@@ -73,6 +77,7 @@ export default function ShivirSessionsTab({ shivir, sessions, canManage }) {
         date,
         startTime,
         endTime,
+        delayMins: Number(delayMins) || 0,
         order: Number(order) || 1,
         targetMandals,
         isActive: editing ? editing.isActive : sessions.length === 0,
@@ -162,27 +167,35 @@ export default function ShivirSessionsTab({ shivir, sessions, canManage }) {
         </Card>
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          {sessions.map((s) => (
-            <Card
-              key={s.id}
-              className={cn(
-                'p-4 transition-colors',
-                s.isActive ? 'border-emerald-300 bg-emerald-50/30' : 'border-slate-100'
-              )}
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-white">
-                      {s.sessionId || s.id}
-                    </span>
-                    <Badge tone="blue">{s.eventDay || 'Day 1'}</Badge>
-                    {s.isActive && (
-                      <Badge tone="green">
-                        <CheckCircle2 className="mr-1 h-3 w-3" /> Active Gate Session
+          {sessions.map((s) => {
+            const win = getSessionWindowStatus(s, shivir);
+            return (
+              <Card
+                key={s.id}
+                className={cn(
+                  'p-4 transition-colors',
+                  s.isActive ? 'border-emerald-300 bg-emerald-50/30' : 'border-slate-100'
+                )}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-white">
+                        {s.sessionId || s.id}
+                      </span>
+                      <Badge tone="blue">{s.eventDay || 'Day 1'}</Badge>
+                      {s.isActive && (
+                        <Badge tone="green">
+                          <CheckCircle2 className="mr-1 h-3 w-3" /> Active
+                        </Badge>
+                      )}
+                      <Badge tone={win.isOpen ? 'green' : win.state === 'upcoming' ? 'yellow' : 'slate'}>
+                        {win.label}
                       </Badge>
-                    )}
-                  </div>
+                      {Number(s.delayMins) > 0 && (
+                        <Badge tone="orange">+{s.delayMins}m delay</Badge>
+                      )}
+                    </div>
                   <h4 className="mt-2 truncate text-sm font-semibold text-slate-900">{s.sessionName}</h4>
                   <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
                     <Clock className="h-3.5 w-3.5 text-slate-400" />
@@ -217,7 +230,8 @@ export default function ShivirSessionsTab({ shivir, sessions, canManage }) {
                 )}
               </div>
             </Card>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -273,6 +287,20 @@ export default function ShivirSessionsTab({ shivir, sessions, canManage }) {
               <label className="mb-1 block text-xs font-medium text-slate-600">End Time</label>
               <Input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
             </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-600">
+              Session Delay / Extension (extra minutes after End Time)
+            </label>
+            <Select value={delayMins} onChange={(e) => setDelayMins(Number(e.target.value))}>
+              <option value={0}>No Delay (0 min)</option>
+              <option value={15}>+15 minutes</option>
+              <option value={30}>+30 minutes</option>
+              <option value={45}>+45 minutes</option>
+              <option value={60}>+1 hour (60 min)</option>
+              <option value={90}>+1.5 hours (90 min)</option>
+            </Select>
           </div>
 
           {shivirMandals.length > 1 && (

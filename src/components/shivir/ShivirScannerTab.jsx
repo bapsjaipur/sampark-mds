@@ -20,6 +20,7 @@ import {
   playErrorBuzz,
   removeSingleOfflineScan,
 } from '../../lib/shivirOffline';
+import { getSessionWindowStatus, resolveActiveShivirSession } from '../../lib/shivirWindow';
 import { cn } from '../../lib/cn';
 
 const SCANNER_REGION_ID = 'shivir-qr-reader-region';
@@ -30,16 +31,17 @@ export default function ShivirScannerTab({
   roster,
   mergedAttendance,
   volunteer,
+  canManage = false,
   isOnline,
   pendingOfflineCount,
   onSyncNow,
   syncing,
 }) {
-  // Sticky Session & Gate Name
+  // Sticky Session & Gate Name (Auto by time or Manual per Shivir setting)
   const activeSessionDefault = useMemo(() => {
-    const active = sessions.find((s) => s.isActive);
-    return active?.id || sessions[0]?.id || '';
-  }, [sessions]);
+    const resolved = resolveActiveShivirSession(sessions, shivir);
+    return resolved?.id || '';
+  }, [sessions, shivir]);
 
   const [selectedSessionId, setSelectedSessionId] = useState(activeSessionDefault);
   const [gateName, setGateName] = useState(() => localStorage.getItem('mds_shivir_gate_name') || 'Gate A - Main Hall');
@@ -127,6 +129,20 @@ export default function ShivirScannerTab({
           title: 'TEST-001 · Gate Scanner Verified',
           subtitle: `Session ${selectedSessionId} · ${gateName} is logging correctly.`,
           meta: 'Test Badge (not saved to attendance)',
+          time: new Date().toLocaleTimeString(),
+        });
+        return;
+      }
+
+      // Enforce Attendance Timing Window for non-admin volunteers (unless Skip Window is ON)
+      const sessObj = sessions.find((s) => s.id === selectedSessionId);
+      const winCheck = getSessionWindowStatus(sessObj, shivir);
+      if (!winCheck.isOpen && !canManage) {
+        playErrorBuzz();
+        setFeedback({
+          state: 'error',
+          title: 'Attendance Window Closed',
+          subtitle: `${winCheck.label}. Only Shivir Admin can mark attendance outside the scheduled window.`,
           time: new Date().toLocaleTimeString(),
         });
         return;
@@ -232,7 +248,7 @@ export default function ShivirScannerTab({
         ...prev.slice(0, 14),
       ]);
     },
-    [selectedSessionId, gateName, rosterMap, cardCodeMap, sessionAttendanceMap, shivir.id, shivir?.requireQrToken, volunteer]
+    [selectedSessionId, gateName, rosterMap, cardCodeMap, sessionAttendanceMap, sessions, shivir, canManage, volunteer]
   );
 
   const handleUndoAttendance = useCallback(
@@ -418,6 +434,7 @@ export default function ShivirScannerTab({
   }, [roster, lookupQuery]);
 
   const currentSession = sessions.find((s) => s.id === selectedSessionId);
+  const windowStatus = getSessionWindowStatus(currentSession, shivir);
 
   const sessionHistory = useMemo(() => {
     const q = historySearch.trim().toLowerCase();
@@ -527,6 +544,23 @@ export default function ShivirScannerTab({
             </div>
           </div>
         </div>
+
+        {!windowStatus.isOpen && (
+          <div
+            className={cn(
+              'mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs',
+              canManage
+                ? 'border-sky-200 bg-sky-50 text-sky-900'
+                : 'border-rose-200 bg-rose-50 text-rose-800'
+            )}
+          >
+            <span className="font-medium">
+              {canManage
+                ? `Window Status: ${windowStatus.label} — Admin Override Active (you can mark anytime).`
+                : `Attendance Window Closed (${windowStatus.label}) — Only Shivir Admin can mark attendance right now.`}
+            </span>
+          </div>
+        )}
 
         {!isOnline && (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">

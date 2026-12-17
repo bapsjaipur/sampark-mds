@@ -452,6 +452,7 @@ export default function ShivirPage() {
                   roster={roster}
                   mergedAttendance={mergedAttendance}
                   volunteer={volunteer}
+                  canManage={canManage}
                   isOnline={isOnline}
                   pendingOfflineCount={shivirOfflineScans.length}
                   onSyncNow={handleSyncNow}

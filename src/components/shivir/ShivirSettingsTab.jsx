@@ -5,7 +5,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import {
-  Settings, Plus, Trash2, Save, Shield, Upload, Image as ImageIcon, CheckCircle2,
+  Settings, Plus, Trash2, Save, Shield, Upload, Image as ImageIcon, CheckCircle2, Clock,
 } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -33,6 +33,10 @@ export default function ShivirSettingsTab({ shivir }) {
   const [requireQrToken, setRequireQrToken] = useState(Boolean(shivir?.requireQrToken));
   const [status, setStatus] = useState(shivir?.status || 'active');
   const [venue, setVenue] = useState(shivir?.venue || '');
+  const [sessionMode, setSessionMode] = useState(shivir?.sessionMode || 'auto');
+  const [windowBeforeMins, setWindowBeforeMins] = useState(shivir?.windowBeforeMins ?? 30);
+  const [windowAfterMins, setWindowAfterMins] = useState(shivir?.windowAfterMins ?? 0);
+  const [skipAttendanceWindow, setSkipAttendanceWindow] = useState(Boolean(shivir?.skipAttendanceWindow));
   const [formCfg, setFormCfg] = useState(() => ({
     ...DEFAULT_FORM_CONFIG,
     ...(shivir?.formConfig || {}),
@@ -55,6 +59,10 @@ export default function ShivirSettingsTab({ shivir }) {
     setRequireQrToken(Boolean(shivir?.requireQrToken));
     setStatus(shivir?.status || 'active');
     setVenue(shivir?.venue || '');
+    setSessionMode(shivir?.sessionMode || 'auto');
+    setWindowBeforeMins(shivir?.windowBeforeMins ?? 30);
+    setWindowAfterMins(shivir?.windowAfterMins ?? 0);
+    setSkipAttendanceWindow(Boolean(shivir?.skipAttendanceWindow));
     setFormCfg({ ...DEFAULT_FORM_CONFIG, ...(shivir?.formConfig || {}) });
     setCustomColumns(Array.isArray(shivir?.customColumns) ? shivir.customColumns : []);
     try {
@@ -114,6 +122,10 @@ export default function ShivirSettingsTab({ shivir }) {
         status,
         venue: venue.trim(),
         requireQrToken,
+        sessionMode,
+        windowBeforeMins: Math.max(0, Number(windowBeforeMins) || 0),
+        windowAfterMins: Math.max(0, Number(windowAfterMins) || 0),
+        skipAttendanceWindow,
         formConfig: formCfg,
         customColumns,
       });
@@ -181,7 +193,67 @@ export default function ShivirSettingsTab({ shivir }) {
         </div>
       </Card>
 
-      {/* 2. Custom "Add Person" Form Builder */}
+      {/* 2. Attendance Timing Window & Active Session Mode */}
+      <Card className="p-4 sm:p-5 space-y-4">
+        <div>
+          <h4 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+            <Clock className="h-4 w-4 text-orange-600" />
+            Attendance Timing Window &amp; Session Selection
+          </h4>
+          <p className="text-xs text-slate-500">
+            Control when volunteers can mark attendance. Outside the window, only Shivir Admin can mark attendance.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-600">Active Session Selection</label>
+            <Select value={sessionMode} onChange={(e) => setSessionMode(e.target.value)}>
+              <option value="auto">Automatic (By Session Time)</option>
+              <option value="manual">Manual (Admin &ldquo;Set Active&rdquo;)</option>
+            </Select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-600">Open Before Start (mins)</label>
+            <Input
+              type="number"
+              min="0"
+              max="240"
+              value={windowBeforeMins}
+              onChange={(e) => setWindowBeforeMins(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-600">Close After End (mins)</label>
+            <Input
+              type="number"
+              min="0"
+              max="240"
+              value={windowAfterMins}
+              onChange={(e) => setWindowAfterMins(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3">
+          <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={skipAttendanceWindow}
+              onChange={(e) => setSkipAttendanceWindow(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span>
+              <strong className="block text-slate-900">Skip Timing Window Restriction (Default: OFF)</strong>
+              <span className="text-[11px] text-slate-500">
+                When enabled, volunteers can mark attendance anytime without waiting for the 30 min / 1 hr window.
+              </span>
+            </span>
+          </label>
+        </div>
+      </Card>
+
+      {/* 3. Custom "Add Person" Form Builder */}
       <Card className="p-4 sm:p-5 space-y-4">
         <div>
           <h4 className="text-sm font-semibold text-slate-900">Add Person Form &amp; Custom Columns</h4>

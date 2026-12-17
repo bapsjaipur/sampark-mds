@@ -118,6 +118,7 @@ export async function saveShivirSession(shivirId, session) {
       date: session.date || '',
       startTime: session.startTime || '',
       endTime: session.endTime || '',
+      delayMins: Number(session.delayMins) || 0,
       targetMandals: Array.isArray(session.targetMandals) ? session.targetMandals : [],
       isActive: Boolean(session.isActive),
       order: Number(session.order) || 1,
