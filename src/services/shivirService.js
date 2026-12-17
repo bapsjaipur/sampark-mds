@@ -388,6 +388,36 @@ export async function deleteShivirAgendaItem(shivirId, itemId) {
   await deleteDoc(doc(db, SHIVIRS_COL, shivirId, 'agenda', itemId));
 }
 
+/** Batch-save multiple agenda items (used by Templates & Drag-to-Reorder with time adjustment) */
+export async function saveShivirAgendaBatch(shivirId, items) {
+  const batch = writeBatch(db);
+  for (const item of items) {
+    const ref = item.id
+      ? doc(db, SHIVIRS_COL, shivirId, 'agenda', item.id)
+      : doc(collection(db, SHIVIRS_COL, shivirId, 'agenda'));
+    batch.set(
+      ref,
+      {
+        sessionId: String(item.sessionId || '').trim(),
+        eventDay: String(item.eventDay || 'Day 1').trim(),
+        startTime: String(item.startTime || '').trim(),
+        endTime: String(item.endTime || '').trim(),
+        title: String(item.title || '').trim(),
+        speaker: String(item.speaker || '').trim(),
+        lightCue: String(item.lightCue || '').trim(),
+        avCue: String(item.avCue || '').trim(),
+        soundCue: String(item.soundCue || '').trim(),
+        stageCue: String(item.stageCue || '').trim(),
+        notes: String(item.notes || '').trim(),
+        order: Number(item.order) || 1,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  }
+  await batch.commit();
+}
+
 /** Subscribe to live Attendance_Log of a Shivir */
 export function subscribeShivirAttendance(shivirId, onData, onError) {
   if (!shivirId) return () => {};

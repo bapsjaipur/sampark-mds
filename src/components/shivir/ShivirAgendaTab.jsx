@@ -8,7 +8,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
   Plus, Edit2, Trash2, Printer, Clock, Lightbulb,
-  MonitorPlay, Volume2, Users, Mic, ListOrdered,
+  MonitorPlay, Volume2, Users, Mic, ListOrdered, GripVertical, ArrowUp, ArrowDown, Sparkles,
 } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -18,6 +18,7 @@ import Modal from '../ui/Modal';
 import {
   saveShivirAgendaItem,
   deleteShivirAgendaItem,
+  saveShivirAgendaBatch,
 } from '../../services/shivirService';
 import { useToast } from '../../contexts/ToastContext';
 import { confirmDialog } from '../ui/ConfirmHost';
@@ -46,6 +47,55 @@ const EMPTY_FORM = {
   order: 1,
 };
 
+const AGENDA_TEMPLATES = {
+  inaugural: {
+    label: 'Opening / Inaugural Session (5 cues)',
+    items: [
+      { eventDay: 'Day 1', startTime: '09:00', endTime: '09:15', title: 'Welcome & Seating Assembly', speaker: 'MC / Anchor', lightCue: 'Full Hall Lights 100%', avCue: 'Display Welcome Loop Slide + Soft Instrumental', soundCue: '1 Anchor Cordless Mic Live', stageCue: 'Volunteers guide guests to front rows' },
+      { eventDay: 'Day 1', startTime: '09:15', endTime: '09:30', title: 'Deep Pragatya & Opening Stuti', speaker: 'Pujya Santo / Dignitaries', lightCue: 'Hall 30% Dim, Warm Spot on Deep', avCue: 'Show Shloka Slide on LED', soundCue: 'Choir / Stuti Track + Podium Mic', stageCue: '4 volunteers ready at Stage Left with Deep & Matchbox' },
+      { eventDay: 'Day 1', startTime: '09:30', endTime: '10:15', title: 'Keynote Pravachan', speaker: 'Pujya Sant', lightCue: 'Podium Spot 100%, Hall 60%', avCue: 'Speaker Name Lower-Third + Keynote PPT', soundCue: 'Podium Mic + Backup Collar Mic', stageCue: 'Keep water & timer card ready' },
+      { eventDay: 'Day 1', startTime: '10:15', endTime: '10:45', title: 'Theme AV & Group Activity', speaker: 'Activity Lead', lightCue: 'Hall Dark (10%) during Video, then 100%', avCue: 'Play Theme_Video.mp4 (Full Audio)', soundCue: 'Mute Stage Mics during Video, 2 Cordless Ready', stageCue: 'Distribute activity sheets' },
+      { eventDay: 'Day 1', startTime: '10:45', endTime: '11:00', title: 'Aarti, Announcements & Break', speaker: 'MC / Coordinator', lightCue: 'Full Bright Hall Lights', avCue: 'Next Session Timing Slide', soundCue: 'Aarti Track + Anchor Mic', stageCue: 'Open Exit Gates & Tea Counters' },
+    ],
+  },
+  fullday: {
+    label: 'Full-Day Seminar Schedule (7 cues)',
+    items: [
+      { eventDay: 'Day 1', startTime: '08:30', endTime: '09:00', title: 'Registration & Morning Prathana', speaker: 'Gate & Choir Team', lightCue: 'Full Hall Lights', avCue: 'Welcome Banner + Schedule Slide', soundCue: 'Prathana Audio Track', stageCue: 'Gate QR Scanners Active' },
+      { eventDay: 'Day 1', startTime: '09:00', endTime: '10:15', title: 'Morning Session 1: Keynote', speaker: 'Main Speaker', lightCue: 'Stage Spot 100%, Hall 70%', avCue: 'Session 1 PPT Slides', soundCue: 'Podium + Collar Mic', stageCue: 'Stage Timer 5m warning' },
+      { eventDay: 'Day 1', startTime: '10:15', endTime: '10:45', title: 'Tea / Alpahar Break', speaker: 'Prasad Team', lightCue: 'Full Hall Lights', avCue: 'Countdown Timer Slide (30m)', soundCue: 'Background Bhajan Loop', stageCue: 'Direct crowd to Dining Hall' },
+      { eventDay: 'Day 1', startTime: '10:45', endTime: '12:00', title: 'Interactive Workshop & Q&A', speaker: 'Panel / Moderators', lightCue: 'Full Stage + Audience Lights 80%', avCue: 'Q&A Topic Slide', soundCue: '3 Panel Mics + 2 Audience Runners', stageCue: '2 volunteers with cordless mics in aisles' },
+      { eventDay: 'Day 1', startTime: '12:00', endTime: '14:00', title: 'Lunch & Vishram', speaker: 'Prasad Team', lightCue: 'Hall Dim 30%', avCue: 'Afternoon Session Reminder Slide', soundCue: 'Mute All Stage Mics', stageCue: 'Open Dining Counters' },
+      { eventDay: 'Day 1', startTime: '14:00', endTime: '15:30', title: 'Afternoon Cultural / Skit & Pravachan', speaker: 'Youth / Bal Mandal', lightCue: 'Color Wash + Follow Spot for Skit', avCue: 'Skit SFX & Backdrop Visuals', soundCue: '4 Headsets / Lapels for Actors', stageCue: 'Props ready at Left & Right Wings' },
+      { eventDay: 'Day 1', startTime: '15:30', endTime: '16:15', title: 'Sankalp & Closing Blessings', speaker: 'Senior Coordinator', lightCue: 'Warm Stage + Full Hall', avCue: 'Sankalp Pledge Slide', soundCue: 'Podium Mic + Closing Stuti', stageCue: 'Distribute Shivir Kit / Prasad at Exit' },
+    ],
+  },
+  cultural: {
+    label: 'Cultural, Drama & AV Session (5 cues)',
+    items: [
+      { eventDay: 'Day 1', startTime: '18:00', endTime: '18:15', title: 'Opening Bhajan & Introduction', speaker: 'Sangeet Mandal', lightCue: 'Warm Amber Wash on Stage', avCue: 'Evening Theme Graphic', soundCue: 'Tabla / Harmonium + 2 Vocal Mics', stageCue: 'Clear stage front for drama props' },
+      { eventDay: 'Day 1', startTime: '18:15', endTime: '18:50', title: 'Stage Drama / Skit', speaker: 'Drama Team', lightCue: 'Blackout between scenes, Blue/Red cues per script', avCue: 'Play Scene SFX + Backdrop Video', soundCue: '5 Actor Mics (check battery)', stageCue: 'Stage crew moves props during 10s blackout' },
+      { eventDay: 'Day 1', startTime: '18:50', endTime: '19:10', title: 'Documentary AV Playback', speaker: 'AV Team', lightCue: 'Full Blackout (0%)', avCue: 'Play Documentary_Final.mp4', soundCue: 'Mute all stage mics, Boost AV L/R', stageCue: 'Keep doors closed during video' },
+      { eventDay: 'Day 1', startTime: '19:10', endTime: '19:40', title: 'Blessings & Reflections', speaker: 'Pujya Sant', lightCue: 'Warm White Stage Spot', avCue: 'Static Logo Slide', soundCue: 'Podium Mic Live', stageCue: 'Asan / Chair ready on center stage' },
+      { eventDay: 'Day 1', startTime: '19:40', endTime: '20:00', title: 'Felicitation & Closing', speaker: 'MC', lightCue: 'Full Bright Hall', avCue: 'Thank You Slide', soundCue: '2 Cordless Mics', stageCue: 'Gifts / Mementos ready at Stage Right' },
+    ],
+  },
+};
+
+function timeToMins(t) {
+  if (!t || !String(t).includes(':')) return null;
+  const [h, m] = String(t).split(':').map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return null;
+  return h * 60 + m;
+}
+
+function minsToTime(total) {
+  const clamped = ((total % 1440) + 1440) % 1440;
+  const h = String(Math.floor(clamped / 60)).padStart(2, '0');
+  const m = String(clamped % 60).padStart(2, '0');
+  return `${h}:${m}`;
+}
+
 export default function ShivirAgendaTab({ shivir, sessions, agenda, canManage }) {
   const { showToast } = useToast();
   const [modalOpen, setModalOpen] = useState(false);
@@ -53,6 +103,9 @@ export default function ShivirAgendaTab({ shivir, sessions, agenda, canManage })
   const [saving, setSaving] = useState(false);
   const [dayFilter, setDayFilter] = useState('all');
   const [pdfDept, setPdfDept] = useState('all');
+  const [autoShiftTime, setAutoShiftTime] = useState(true);
+  const [draggedId, setDraggedId] = useState(null);
+  const [tplKey, setTplKey] = useState('');
 
   const daysList = useMemo(() => {
     const s = new Set(agenda.map((a) => a.eventDay).filter(Boolean));
@@ -66,11 +119,76 @@ export default function ShivirAgendaTab({ shivir, sessions, agenda, canManage })
       .sort((a, b) => {
         const d = String(a.eventDay || '').localeCompare(String(b.eventDay || ''));
         if (d !== 0) return d;
-        const t = String(a.startTime || '').localeCompare(String(b.startTime || ''));
-        if (t !== 0) return t;
-        return (Number(a.order) || 0) - (Number(b.order) || 0);
+        const o = (Number(a.order) || 0) - (Number(b.order) || 0);
+        if (o !== 0) return o;
+        return String(a.startTime || '').localeCompare(String(b.startTime || ''));
       });
   }, [agenda, dayFilter]);
+
+  const handleLoadTemplate = async (key) => {
+    const tpl = AGENDA_TEMPLATES[key];
+    if (!tpl) return;
+    setTplKey('');
+    const baseOrder = agenda.length;
+    const defaultSid = sessions[0]?.sessionId || '';
+    const targetDay = dayFilter !== 'all' ? dayFilter : 'Day 1';
+    const items = tpl.items.map((item, idx) => ({
+      ...item,
+      eventDay: targetDay,
+      sessionId: defaultSid,
+      order: baseOrder + idx + 1,
+    }));
+    try {
+      await saveShivirAgendaBatch(shivir.id, items);
+      showToast({ type: 'success', message: `Added ${items.length} cues from "${tpl.label}". Edit anytime!` });
+    } catch (err) {
+      showToast({ type: 'error', message: err?.message || 'Failed to load template.' });
+    }
+  };
+
+  const applyReorder = async (fromIdx, toIdx) => {
+    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || toIdx >= sortedAgenda.length) return;
+    const list = sortedAgenda.slice();
+    const [moved] = list.splice(fromIdx, 1);
+    list.splice(toIdx, 0, moved);
+
+    // Group by eventDay to preserve order & optionally recalculate sequential timings
+    const byDay = new Map();
+    for (const item of list) {
+      const day = item.eventDay || 'Day 1';
+      if (!byDay.has(day)) byDay.set(day, []);
+      byDay.get(day).push(item);
+    }
+
+    const updates = [];
+    for (const [, dayItems] of byDay.entries()) {
+      let cursorMins = timeToMins(dayItems[0]?.startTime) ?? 9 * 60;
+      dayItems.forEach((it, idx) => {
+        const sM = timeToMins(it.startTime);
+        const eM = timeToMins(it.endTime);
+        const duration = sM !== null && eM !== null && eM > sM ? eM - sM : 20;
+        let nextStart = it.startTime;
+        let nextEnd = it.endTime;
+        if (autoShiftTime) {
+          nextStart = minsToTime(cursorMins);
+          nextEnd = minsToTime(cursorMins + duration);
+          cursorMins += duration;
+        }
+        updates.push({
+          ...it,
+          startTime: nextStart,
+          endTime: nextEnd,
+          order: idx + 1,
+        });
+      });
+    }
+
+    try {
+      await saveShivirAgendaBatch(shivir.id, updates);
+    } catch (err) {
+      showToast({ type: 'error', message: err?.message || 'Failed to reorder cues.' });
+    }
+  };
 
   const openNew = () => {
     setForm({
@@ -294,13 +412,41 @@ export default function ShivirAgendaTab({ shivir, sessions, agenda, canManage })
               Print Illustrative PDF
             </Button>
             {canManage && (
-              <Button size="sm" variant="accent" onClick={openNew}>
-                <Plus className="h-3.5 w-3.5" />
-                Add Cue Item
-              </Button>
+              <>
+                <Select
+                  value={tplKey}
+                  onChange={(e) => handleLoadTemplate(e.target.value)}
+                  className="w-52 text-xs"
+                >
+                  <option value="">+ Load Frequent Template…</option>
+                  {Object.entries(AGENDA_TEMPLATES).map(([k, v]) => (
+                    <option key={k} value={k}>{v.label}</option>
+                  ))}
+                </Select>
+                <Button size="sm" variant="accent" onClick={openNew}>
+                  <Plus className="h-3.5 w-3.5" />
+                  Add Cue Item
+                </Button>
+              </>
             )}
           </div>
         </div>
+
+        {canManage && sortedAgenda.length > 1 && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs">
+            <span className="text-slate-500">
+              Drag cards by the grip handle (or use ↑ / ↓) to reorder sequence.
+            </span>
+            <label className="flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoShiftTime}
+                onChange={(e) => setAutoShiftTime(e.target.checked)}
+              />
+              Auto-adjust timings when reordered
+            </label>
+          </div>
+        )}
 
         {daysList.length > 1 && (
           <div className="mt-3 flex flex-wrap gap-1.5 border-t border-slate-100 pt-3">
@@ -338,29 +484,68 @@ export default function ShivirAgendaTab({ shivir, sessions, agenda, canManage })
         </Card>
       ) : (
         <div className="space-y-3">
-          {sortedAgenda.map((item) => (
-            <Card key={item.id} className="p-4">
+          {sortedAgenda.map((item, idx) => (
+            <Card
+              key={item.id}
+              draggable={canManage}
+              onDragStart={() => setDraggedId(item.id)}
+              onDragOver={(e) => {
+                if (canManage) e.preventDefault();
+              }}
+              onDrop={() => {
+                if (!canManage || !draggedId || draggedId === item.id) return;
+                const fromIdx = sortedAgenda.findIndex((x) => x.id === draggedId);
+                setDraggedId(null);
+                if (fromIdx !== -1) applyReorder(fromIdx, idx);
+              }}
+              className={`p-4 transition-all ${draggedId === item.id ? 'opacity-50 ring-2 ring-orange-400' : ''}`}
+            >
               <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge tone="slate">{item.eventDay || 'Day 1'}</Badge>
-                    {item.sessionId && <Badge tone="orange">{item.sessionId}</Badge>}
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700">
-                      <Clock className="h-3.5 w-3.5 text-slate-400" />
-                      {item.startTime || '—'} – {item.endTime || '—'}
-                    </span>
-                  </div>
-                  <h4 className="text-sm font-bold text-slate-900">{item.title}</h4>
-                  {item.speaker && (
-                    <p className="flex items-center gap-1.5 text-xs font-medium text-slate-600">
-                      <Mic className="h-3.5 w-3.5 text-orange-500" />
-                      Speaker / Lead: {item.speaker}
-                    </p>
+                <div className="flex items-start gap-2.5">
+                  {canManage && (
+                    <div className="mt-0.5 cursor-grab active:cursor-grabbing text-slate-300 hover:text-slate-500" title="Drag to reorder">
+                      <GripVertical className="h-4 w-4" />
+                    </div>
                   )}
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge tone="slate">{item.eventDay || 'Day 1'}</Badge>
+                      {item.sessionId && <Badge tone="orange">{item.sessionId}</Badge>}
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700">
+                        <Clock className="h-3.5 w-3.5 text-slate-400" />
+                        {item.startTime || '—'} – {item.endTime || '—'}
+                      </span>
+                    </div>
+                    <h4 className="text-sm font-bold text-slate-900">{item.title}</h4>
+                    {item.speaker && (
+                      <p className="flex items-center gap-1.5 text-xs font-medium text-slate-600">
+                        <Mic className="h-3.5 w-3.5 text-orange-500" />
+                        Speaker / Lead: {item.speaker}
+                      </p>
+                    )}
+                  </div>
                 </div>
 
                 {canManage && (
                   <div className="flex items-center gap-1">
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      disabled={idx === 0}
+                      onClick={() => applyReorder(idx, idx - 1)}
+                      title="Move up"
+                    >
+                      <ArrowUp className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      disabled={idx === sortedAgenda.length - 1}
+                      onClick={() => applyReorder(idx, idx + 1)}
+                      title="Move down"
+                    >
+                      <ArrowDown className="h-3.5 w-3.5" />
+                    </Button>
                     <Button size="icon" variant="ghost" onClick={() => openEdit(item)} title="Edit cue">
                       <Edit2 className="h-3.5 w-3.5" />
                     </Button>
