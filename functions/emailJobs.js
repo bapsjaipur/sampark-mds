@@ -846,7 +846,7 @@ exports.sendManualEmail = onCall({ region: REGION, timeoutSeconds: 300, memory: 
       if (!override) return { ok: true, result: await runBirthdaySummary({ now, force: true }) };
       const templates = await getMessageTemplates();
       const data = await buildBirthdayData({ now, templates });
-      const { subject, html, text } = buildBirthdayReport(data);
+      const { subject, html, text } = buildBirthdayReport(data, { volunteerName: caller.name || 'BAPS Jaipur' });
       const pdf = birthdayPdf(data);
       const res = await queueMail({
         to: override, subject, html, text, attachments: pdf ? [pdf] : [],
