@@ -11,6 +11,7 @@ import Modal from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Input, Select } from '../ui/Input';
 import { getQrPayload } from '../../services/shivirService';
+import { getShivirTemplateKey } from './ShivirSettingsTab';
 import { useToast } from '../../contexts/ToastContext';
 
 const SHEET_PRESETS = {
@@ -98,6 +99,19 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
   const [progress, setProgress] = useState(0);
 
   useEffect(() => {
+    if (!open || templateDataUrl || !shivir?.id) return;
+    try {
+      const saved = localStorage.getItem(getShivirTemplateKey(shivir.id));
+      if (saved) {
+        setTemplateDataUrl(saved);
+        setTemplateFormat(saved.startsWith('data:image/jpeg') ? 'JPEG' : 'PNG');
+      }
+    } catch {
+      // ignore
+    }
+  }, [open, shivir?.id, templateDataUrl]);
+
+  useEffect(() => {
     try {
       localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(settings));
     } catch {
@@ -113,6 +127,19 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
     sevaRole: 'Sanchalak',
     mobileNo: '9876543210',
   };
+
+  useEffect(() => {
+    if (!open || templateDataUrl || !shivir?.id) return;
+    try {
+      const saved = localStorage.getItem(getShivirTemplateKey(shivir.id));
+      if (saved) {
+        setTemplateDataUrl(saved);
+        setTemplateFormat(saved.startsWith('data:image/jpeg') ? 'JPEG' : 'PNG');
+      }
+    } catch {
+      // ignore
+    }
+  }, [open, shivir?.id, templateDataUrl]);
 
   useEffect(() => {
     if (!open) return;
@@ -148,6 +175,43 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
     };
     reader.readAsDataURL(file);
     e.target.value = '';
+  };
+
+  /** Generates a ready-to-test blank Shivir ID card template PNG on canvas */
+  const useSampleBlankTemplate = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1016; // ~300 DPI for 86mm x 54mm
+    canvas.height = 638;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    // White background
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Top Saffron Header
+    ctx.fillStyle = '#ea580c';
+    ctx.fillRect(0, 0, canvas.width, 96);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 34px sans-serif';
+    ctx.fillText(`BAPS ${shivir?.year || '2026'} SHIVIR`, 36, 52);
+    ctx.font = '20px sans-serif';
+    ctx.fillStyle = '#ffedd5';
+    ctx.fillText(String(shivir?.title || 'Annual Seminar Pass').slice(0, 48), 36, 80);
+
+    // Subtle QR Zone Box on Left
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(42, 120, 270, 270);
+
+    // Bottom Accent Bar
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, canvas.height - 28, canvas.width, 28);
+
+    setTemplateDataUrl(canvas.toDataURL('image/png'));
+    setTemplateFormat('PNG');
+    showToast({ type: 'success', message: 'Loaded sample blank ID card template.' });
   };
 
   const updateField = (key, patch) => {
@@ -264,6 +328,10 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
               <Button size="sm" variant="secondary" onClick={() => tplInputRef.current?.click()}>
                 <Upload className="h-3.5 w-3.5" />
                 {templateDataUrl ? 'Change Template' : 'Upload Blank Card'}
+              </Button>
+              <Button size="sm" variant="secondary" onClick={useSampleBlankTemplate}>
+                <ImageIcon className="h-3.5 w-3.5 text-orange-600" />
+                Use Sample Card
               </Button>
               {templateDataUrl && (
                 <Button size="sm" variant="ghost" onClick={() => setTemplateDataUrl('')}>

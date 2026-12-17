@@ -178,7 +178,12 @@ export function getQrPayload(person, shivir) {
 }
 
 /** Batch import roster rows from Excel/CSV using Unique_ID as deterministic doc ID */
-export async function importShivirRosterBatch(shivirId, rows, actor, { generateTokens = false } = {}) {
+export async function importShivirRosterBatch(
+  shivirId,
+  rows,
+  actor,
+  { generateTokens = false, customColumns = [] } = {}
+) {
   const CHUNK = 400;
   let imported = 0;
   for (let i = 0; i < rows.length; i += CHUNK) {
@@ -204,6 +209,9 @@ export async function importShivirRosterBatch(shivirId, rows, actor, { generateT
           sevaRole: String(row.sevaRole || '').trim(),
           mobileNo: String(row.mobileNo || '').trim(),
           status: String(row.status || 'Confirmed').trim(),
+          ...(row.customFields && Object.keys(row.customFields).length > 0
+            ? { customFields: row.customFields }
+            : {}),
           ...(token ? { qrToken: token } : {}),
           importedBy: actor?.name || 'Admin',
           updatedAt: serverTimestamp(),
@@ -213,6 +221,12 @@ export async function importShivirRosterBatch(shivirId, rows, actor, { generateT
       imported++;
     }
     await batch.commit();
+  }
+  if (customColumns.length > 0) {
+    await updateDoc(doc(db, SHIVIRS_COL, shivirId), {
+      customColumns,
+      updatedAt: serverTimestamp(),
+    });
   }
   return imported;
 }
@@ -276,6 +290,9 @@ export async function addSingleRosterMember(shivirId, member, actor, { generateT
       sevaRole: String(member.sevaRole || '').trim(),
       mobileNo: String(member.mobileNo || '').trim(),
       status: String(member.status || 'Walk-in').trim(),
+      ...(member.customFields && Object.keys(member.customFields).length > 0
+        ? { customFields: member.customFields }
+        : {}),
       ...(generateToken ? { qrToken: generateQrToken(4) } : {}),
       importedBy: actor?.name || 'Help Desk',
       updatedAt: serverTimestamp(),

@@ -7,7 +7,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Plus, Edit2, LayoutDashboard, QrCode, Users, Clock,
-  FileBarChart2, Wifi, WifiOff, RefreshCw, Sparkles, MapPin, Calendar, ListOrdered, BookOpen,
+  FileBarChart2, Wifi, WifiOff, RefreshCw, Sparkles, MapPin, Calendar, ListOrdered, BookOpen, Settings,
 } from 'lucide-react';
 import { useAuth } from '../hooks/usePermissions';
 import { Card } from '../components/ui/Card';
@@ -22,6 +22,7 @@ import ShivirSessionsTab from '../components/shivir/ShivirSessionsTab';
 import ShivirAgendaTab from '../components/shivir/ShivirAgendaTab';
 import ShivirReportsTab from '../components/shivir/ShivirReportsTab';
 import ShivirGuideTestTab from '../components/shivir/ShivirGuideTestTab';
+import ShivirSettingsTab from '../components/shivir/ShivirSettingsTab';
 import {
   subscribeShivirs,
   createShivir,
@@ -48,6 +49,7 @@ const TABS = [
   { key: 'agenda', label: 'Agenda & Cue Sheet', icon: ListOrdered },
   { key: 'reports', label: 'Reports & Export', icon: FileBarChart2 },
   { key: 'guide', label: 'Guide & Test', icon: BookOpen },
+  { key: 'settings', label: 'Settings', icon: Settings },
 ];
 
 export default function ShivirPage() {
@@ -361,6 +363,7 @@ export default function ShivirPage() {
           <div className="flex gap-1 overflow-x-auto border-b border-slate-200 pb-px">
             {TABS.map((t) => {
               if (t.key === 'scanner' && !canScan) return null;
+              if (t.key === 'settings' && !canManage) return null;
               const Icon = t.icon;
               const active = activeTab === t.key;
               return (
@@ -444,6 +447,9 @@ export default function ShivirPage() {
                   roster={roster}
                   canManage={canManage}
                 />
+              )}
+              {activeTab === 'settings' && canManage && (
+                <ShivirSettingsTab shivir={selectedShivir} />
               )}
             </div>
           )}

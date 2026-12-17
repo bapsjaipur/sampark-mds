@@ -1,0 +1,335 @@
+// src/components/shivir/ShivirSettingsTab.jsx
+// Dedicated Settings & Custom Form Builder for each Shivir.
+// Controls Shivir metadata, Secret QR Token Protection, which fields appear in
+// the "Add Person" form, Custom Columns, and the default Blank ID Card Template.
+
+import { useState, useEffect, useRef } from 'react';
+import {
+  Settings, Plus, Trash2, Save, Shield, Upload, Image as ImageIcon, CheckCircle2,
+} from 'lucide-react';
+import { Card } from '../ui/Card';
+import { Button } from '../ui/Button';
+import { Input, Select } from '../ui/Input';
+import { updateShivir } from '../../services/shivirService';
+import { useToast } from '../../contexts/ToastContext';
+
+const DEFAULT_FORM_CONFIG = {
+  showMandal: true,
+  showZone: true,
+  zoneLabel: 'Zone / Kshetra',
+  showSevaRole: true,
+  showMobile: true,
+  showStatus: true,
+};
+
+export function getShivirTemplateKey(shivirId) {
+  return `mds_shivir_default_card_tpl_${shivirId}`;
+}
+
+export default function ShivirSettingsTab({ shivir }) {
+  const { showToast } = useToast();
+  const tplRef = useRef(null);
+
+  const [requireQrToken, setRequireQrToken] = useState(Boolean(shivir?.requireQrToken));
+  const [status, setStatus] = useState(shivir?.status || 'active');
+  const [venue, setVenue] = useState(shivir?.venue || '');
+  const [formCfg, setFormCfg] = useState(() => ({
+    ...DEFAULT_FORM_CONFIG,
+    ...(shivir?.formConfig || {}),
+  }));
+  const [customColumns, setCustomColumns] = useState(() =>
+    Array.isArray(shivir?.customColumns) ? shivir.customColumns : []
+  );
+  const [newColName, setNewColName] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const [defaultTpl, setDefaultTpl] = useState(() => {
+    try {
+      return localStorage.getItem(getShivirTemplateKey(shivir?.id)) || '';
+    } catch {
+      return '';
+    }
+  });
+
+  useEffect(() => {
+    setRequireQrToken(Boolean(shivir?.requireQrToken));
+    setStatus(shivir?.status || 'active');
+    setVenue(shivir?.venue || '');
+    setFormCfg({ ...DEFAULT_FORM_CONFIG, ...(shivir?.formConfig || {}) });
+    setCustomColumns(Array.isArray(shivir?.customColumns) ? shivir.customColumns : []);
+    try {
+      setDefaultTpl(localStorage.getItem(getShivirTemplateKey(shivir?.id)) || '');
+    } catch {
+      setDefaultTpl('');
+    }
+  }, [shivir]);
+
+  const addCustomCol = () => {
+    const clean = newColName.trim();
+    if (!clean) return;
+    if (customColumns.includes(clean)) {
+      showToast({ type: 'info', message: `"${clean}" already exists.` });
+      return;
+    }
+    setCustomColumns((prev) => [...prev, clean]);
+    setNewColName('');
+  };
+
+  const removeCustomCol = (col) => {
+    setCustomColumns((prev) => prev.filter((c) => c !== col));
+  };
+
+  const handleUploadTemplate = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      try {
+        localStorage.setItem(getShivirTemplateKey(shivir.id), dataUrl);
+        setDefaultTpl(dataUrl);
+        showToast({ type: 'success', message: 'Saved default Blank ID Card template for this Shivir.' });
+      } catch {
+        showToast({ type: 'error', message: 'Image too large for browser storage. Use a smaller PNG/JPG (<2MB).' });
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const clearTemplate = () => {
+    try {
+      localStorage.removeItem(getShivirTemplateKey(shivir.id));
+    } catch {
+      // ignore
+    }
+    setDefaultTpl('');
+    showToast({ type: 'info', message: 'Cleared default ID Card template.' });
+  };
+
+  const handleSaveAll = async () => {
+    setSaving(true);
+    try {
+      await updateShivir(shivir.id, {
+        status,
+        venue: venue.trim(),
+        requireQrToken,
+        formConfig: formCfg,
+        customColumns,
+      });
+      showToast({ type: 'success', message: 'Shivir settings & custom form saved.' });
+    } catch (err) {
+      showToast({ type: 'error', message: err?.message || 'Failed to save settings.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* 1. General & Security Settings */}
+      <Card className="p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+              <Settings className="h-4 w-4 text-orange-600" />
+              Shivir Settings &amp; Security
+            </h3>
+            <p className="text-xs text-slate-500">
+              Configure event status, venue, QR security, custom Add Person fields, and default ID card template.
+            </p>
+          </div>
+          <Button size="sm" variant="accent" onClick={handleSaveAll} disabled={saving}>
+            <Save className="h-3.5 w-3.5" />
+            {saving ? 'Saving…' : 'Save Settings'}
+          </Button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-600">Venue / Hall</label>
+            <Input value={venue} onChange={(e) => setVenue(e.target.value)} placeholder="Venue" />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-600">Shivir Status</label>
+            <Select value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option value="upcoming">Upcoming</option>
+              <option value="active">Active (Live)</option>
+              <option value="completed">Completed</option>
+            </Select>
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3">
+          <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={requireQrToken}
+              onChange={(e) => setRequireQrToken(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span>
+              <strong className="flex items-center gap-1 text-slate-900">
+                <Shield className="h-3.5 w-3.5 text-emerald-600" />
+                Secret QR Token Protection (Anti-Spoofing)
+              </strong>
+              <span className="text-[11px] text-slate-500">
+                When enabled, QR codes encode <code className="rounded bg-white px-1">Unique_ID#TOKEN</code> so third-party forged QRs are rejected at the gate.
+              </span>
+            </span>
+          </label>
+        </div>
+      </Card>
+
+      {/* 2. Custom "Add Person" Form Builder */}
+      <Card className="p-4 sm:p-5 space-y-4">
+        <div>
+          <h4 className="text-sm font-semibold text-slate-900">Add Person Form &amp; Custom Columns</h4>
+          <p className="text-xs text-slate-500">
+            Choose which standard fields appear in the &ldquo;Add Person&rdquo; form and add custom columns (e.g. Room No, Bus No, Age, City).
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+          <label className="flex items-center gap-2 rounded-lg border border-slate-100 p-2.5">
+            <input
+              type="checkbox"
+              checked={formCfg.showMandal}
+              onChange={(e) => setFormCfg((p) => ({ ...p, showMandal: e.target.checked }))}
+            />
+            Show Mandal field
+          </label>
+          <label className="flex items-center gap-2 rounded-lg border border-slate-100 p-2.5">
+            <input
+              type="checkbox"
+              checked={formCfg.showZone}
+              onChange={(e) => setFormCfg((p) => ({ ...p, showZone: e.target.checked }))}
+            />
+            Show Zone / City / Address
+          </label>
+          <label className="flex items-center gap-2 rounded-lg border border-slate-100 p-2.5">
+            <input
+              type="checkbox"
+              checked={formCfg.showSevaRole}
+              onChange={(e) => setFormCfg((p) => ({ ...p, showSevaRole: e.target.checked }))}
+            />
+            Show Seva Role field
+          </label>
+          <label className="flex items-center gap-2 rounded-lg border border-slate-100 p-2.5">
+            <input
+              type="checkbox"
+              checked={formCfg.showMobile}
+              onChange={(e) => setFormCfg((p) => ({ ...p, showMobile: e.target.checked }))}
+            />
+            Show Mobile No field
+          </label>
+          <label className="flex items-center gap-2 rounded-lg border border-slate-100 p-2.5">
+            <input
+              type="checkbox"
+              checked={formCfg.showStatus}
+              onChange={(e) => setFormCfg((p) => ({ ...p, showStatus: e.target.checked }))}
+            />
+            Show Status field
+          </label>
+          <div>
+            <Input
+              value={formCfg.zoneLabel}
+              onChange={(e) => setFormCfg((p) => ({ ...p, zoneLabel: e.target.value }))}
+              placeholder="Label for Zone/City field"
+              className="text-xs"
+            />
+          </div>
+        </div>
+
+        <div className="border-t border-slate-100 pt-3 space-y-2.5">
+          <label className="block text-xs font-semibold text-slate-700">
+            Custom Form Fields ({customColumns.length})
+          </label>
+          <div className="flex gap-2">
+            <Input
+              value={newColName}
+              onChange={(e) => setNewColName(e.target.value)}
+              placeholder="Add custom field (e.g. Room_No, Bus_No, TShirt_Size)"
+              className="max-w-sm text-xs"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  addCustomCol();
+                }
+              }}
+            />
+            <Button type="button" size="sm" variant="secondary" onClick={addCustomCol}>
+              <Plus className="h-3.5 w-3.5" /> Add Field
+            </Button>
+          </div>
+
+          {customColumns.length > 0 && (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {customColumns.map((col) => (
+                <span
+                  key={col}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-3 py-1 text-xs font-medium text-orange-800"
+                >
+                  {col}
+                  <button
+                    type="button"
+                    onClick={() => removeCustomCol(col)}
+                    className="text-orange-500 hover:text-rose-600"
+                    title="Remove field"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </Card>
+
+      {/* 3. Default Blank ID Card Template */}
+      <Card className="p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h4 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+              <ImageIcon className="h-4 w-4 text-orange-600" />
+              Default Blank ID Card Template (1 Saved Template)
+            </h4>
+            <p className="text-xs text-slate-500">
+              Upload your blank ID card PNG/JPG once here; Bulk ID Cards Studio will load it automatically.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={() => tplRef.current?.click()}>
+              <Upload className="h-3.5 w-3.5" />
+              {defaultTpl ? 'Replace Template' : 'Upload Template'}
+            </Button>
+            {defaultTpl && (
+              <Button size="sm" variant="danger" onClick={clearTemplate}>
+                Remove
+              </Button>
+            )}
+            <input
+              ref={tplRef}
+              type="file"
+              accept="image/png,image/jpeg,image/jpg"
+              className="hidden"
+              onChange={handleUploadTemplate}
+            />
+          </div>
+        </div>
+
+        {defaultTpl && (
+          <div className="flex items-center gap-3 rounded-lg border border-emerald-200 bg-emerald-50/40 p-3">
+            <img src={defaultTpl} alt="Default ID Template" className="h-16 rounded border border-slate-200 bg-white" />
+            <div className="text-xs text-emerald-800">
+              <p className="flex items-center gap-1 font-semibold">
+                <CheckCircle2 className="h-3.5 w-3.5" /> Default template saved for this Shivir
+              </p>
+              <p className="text-[11px] opacity-80">Ready in Bulk ID Cards Studio.</p>
+            </div>
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}

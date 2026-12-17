@@ -29,30 +29,28 @@ function normalizeKey(k) {
   return String(k || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
-function mapExcelRow(raw) {
-  const obj = {};
-  for (const [k, v] of Object.entries(raw || {})) {
-    obj[normalizeKey(k)] = String(v ?? '').trim();
-  }
-  const uniqueId =
-    obj.uniqueid || obj.id || obj.karyakarid || obj.badgeid || obj.code || '';
-  const fullName =
-    obj.fullname || obj.name || obj.karyakarname || obj.participantname || '';
-  const mandal = obj.mandal || obj.programme || obj.wing || '';
-  const zoneKshetra = obj.zonekshetra || obj.zone || obj.kshetra || obj.area || '';
-  const sevaRole = obj.sevarole || obj.role || obj.seva || obj.designation || '';
-  const mobileNo = obj.mobileno || obj.mobile || obj.phone || obj.contact || '';
-  const status = obj.status || 'Confirmed';
+const STANDARD_FIELD_OPTIONS = [
+  { value: 'uniqueId', label: 'Unique ID *' },
+  { value: 'fullName', label: 'Full Name *' },
+  { value: 'mandal', label: 'Mandal' },
+  { value: 'zoneKshetra', label: 'Zone / City / Address' },
+  { value: 'sevaRole', label: 'Seva Role' },
+  { value: 'mobileNo', label: 'Mobile No' },
+  { value: 'status', label: 'Status' },
+  { value: '__custom__', label: '+ Keep as Custom Column (Auto)' },
+  { value: '__skip__', label: 'Skip (Ignore)' },
+];
 
-  return {
-    uniqueId: uniqueId.toUpperCase(),
-    fullName,
-    mandal,
-    zoneKshetra,
-    sevaRole,
-    mobileNo,
-    status,
-  };
+function autoGuessTarget(header) {
+  const n = normalizeKey(header);
+  if (['uniqueid', 'id', 'karyakarid', 'badgeid', 'code'].includes(n)) return 'uniqueId';
+  if (['fullname', 'name', 'karyakarname', 'participantname'].includes(n)) return 'fullName';
+  if (['mandal', 'programme', 'wing'].includes(n)) return 'mandal';
+  if (['zonekshetra', 'zone', 'kshetra', 'area', 'city', 'address'].includes(n)) return 'zoneKshetra';
+  if (['sevarole', 'role', 'seva', 'designation'].includes(n)) return 'sevaRole';
+  if (['mobileno', 'mobile', 'phone', 'contact', 'whatsapp'].includes(n)) return 'mobileNo';
+  if (['status'].includes(n)) return 'status';
+  return '__custom__'; // Automatically preserve any extra Excel heading as a custom column!
 }
 
 export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }) {
@@ -61,8 +59,9 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
 
   const [search, setSearch] = useState('');
   const [mandalFilter, setMandalFilter] = useState('all');
-  const [previewRows, setPreviewRows] = useState(null);
-  const [duplicateIds, setDuplicateIds] = useState([]);
+  const [rawExcelRows, setRawExcelRows] = useState(null);
+  const [excelHeaders, setExcelHeaders] = useState([]);
+  const [colMapping, setColMapping] = useState({});
   const [importing, setImporting] = useState(false);
 
   // Single Walk-in Modal
@@ -75,7 +74,17 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
     sevaRole: '',
     mobileNo: '',
     status: 'Walk-in',
+    customFields: {},
   });
+  const formCfg = {
+    showMandal: true,
+    showZone: true,
+    zoneLabel: 'Zone / Kshetra',
+    showSevaRole: true,
+    showMobile: true,
+    showStatus: true,
+    ...(shivir?.formConfig || {}),
+  };
   const [savingMember, setSavingMember] = useState(false);
 
   // QR Badge Preview Modal
@@ -108,6 +117,59 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
     });
   }, [roster, search, mandalFilter]);
 
+  const { previewRows, duplicateIds, customColsInImport } = useMemo(() => {
+    if (!rawExcelRows) return { previewRows: null, duplicateIds: [], customColsInImport: [] };
+    const customCols = excelHeaders.filter((h) => colMapping[h] === '__custom__');
+    const mapped = rawExcelRows
+      .map((raw) => {
+        const out = {
+          uniqueId: '',
+          fullName: '',
+          mandal: '',
+          zoneKshetra: '',
+          sevaRole: '',
+          mobileNo: '',
+          status: 'Confirmed',
+          customFields: {},
+        };
+        for (const h of excelHeaders) {
+          const target = colMapping[h];
+          const val = String(raw[h] ?? '').trim();
+          if (!target || target === '__skip__') continue;
+          if (target === '__custom__') {
+            if (val) out.customFields[h] = val;
+          } else {
+            out[target] = target === 'uniqueId' ? val.toUpperCase() : val;
+          }
+        }
+        return out;
+      })
+      .filter((r) => r.uniqueId || r.fullName);
+
+    const seen = new Set();
+    const dups = new Set();
+    for (const r of mapped) {
+      if (!r.uniqueId) continue;
+      if (seen.has(r.uniqueId)) dups.add(r.uniqueId);
+      seen.add(r.uniqueId);
+    }
+    return {
+      previewRows: mapped,
+      duplicateIds: Array.from(dups),
+      customColsInImport: customCols,
+    };
+  }, [rawExcelRows, excelHeaders, colMapping]);
+
+  const rosterCustomCols = useMemo(() => {
+    const set = new Set(Array.isArray(shivir?.customColumns) ? shivir.customColumns : []);
+    for (const r of roster) {
+      if (r.customFields) {
+        Object.keys(r.customFields).forEach((k) => set.add(k));
+      }
+    }
+    return Array.from(set);
+  }, [shivir?.customColumns, roster]);
+
   const handleFilePick = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -116,18 +178,18 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
       const wb = XLSX.read(buf, { type: 'array' });
       const sheet = wb.Sheets[wb.SheetNames[0]];
       const rawRows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
-      const mapped = rawRows.map(mapExcelRow).filter((r) => r.uniqueId || r.fullName);
-
-      // Detect duplicate Unique_IDs inside file
-      const seen = new Set();
-      const dups = new Set();
-      for (const r of mapped) {
-        if (!r.uniqueId) continue;
-        if (seen.has(r.uniqueId)) dups.add(r.uniqueId);
-        seen.add(r.uniqueId);
+      if (!rawRows.length) {
+        showToast({ type: 'info', message: 'The Excel file is empty.' });
+        return;
       }
-      setDuplicateIds(Array.from(dups));
-      setPreviewRows(mapped);
+      const headers = Object.keys(rawRows[0] || {});
+      const initialMap = {};
+      for (const h of headers) {
+        initialMap[h] = autoGuessTarget(h);
+      }
+      setExcelHeaders(headers);
+      setColMapping(initialMap);
+      setRawExcelRows(rawRows);
     } catch (err) {
       showToast({ type: 'error', message: `Could not parse Excel file: ${err?.message || err}` });
     } finally {
@@ -139,17 +201,19 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
     if (!previewRows?.length) return;
     const validRows = previewRows.filter((r) => r.uniqueId && r.fullName);
     if (!validRows.length) {
-      showToast({ type: 'error', message: 'No valid rows with Unique_ID and Full_Name found.' });
+      showToast({ type: 'error', message: 'No valid rows with Unique_ID and Full_Name found. Check column mapping.' });
       return;
     }
     setImporting(true);
     try {
+      const mergedCustomCols = Array.from(new Set([...rosterCustomCols, ...customColsInImport]));
       const count = await importShivirRosterBatch(shivir.id, validRows, volunteer, {
         generateTokens: Boolean(shivir?.requireQrToken),
+        customColumns: mergedCustomCols,
       });
       showToast({ type: 'success', message: `Imported ${count} participants into Shivir roster.` });
-      setPreviewRows(null);
-      setDuplicateIds([]);
+      setRawExcelRows(null);
+      setExcelHeaders([]);
     } catch (err) {
       showToast({ type: 'error', message: err?.message || 'Roster import failed.' });
     } finally {
@@ -190,7 +254,10 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
       showToast({ type: 'info', message: 'Roster is empty.' });
       return;
     }
-    const headers = ['#Unique_ID', 'Unique_ID', 'Full_Name', 'Mandal', 'Zone_Kshetra', 'Seva_Role', 'Mobile_No'];
+    const headers = [
+      '#Unique_ID', 'Unique_ID', 'Full_Name', 'Mandal', 'Zone_Kshetra', 'Seva_Role', 'Mobile_No',
+      ...rosterCustomCols,
+    ];
     const escape = (val) => `"${String(val || '').replace(/"/g, '""')}"`;
     const lines = [
       headers.join(','),
@@ -203,6 +270,7 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
           escape(r.zoneKshetra),
           escape(r.sevaRole),
           escape(r.mobileNo),
+          ...rosterCustomCols.map((c) => escape(r.customFields?.[c] || '')),
         ].join(',')
       ),
     ];
@@ -289,6 +357,7 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
         sevaRole: '',
         mobileNo: '',
         status: 'Walk-in',
+        customFields: {},
       });
     } catch (err) {
       showToast({ type: 'error', message: err?.message || 'Failed to add member.' });
@@ -391,13 +460,13 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
         </div>
       </Card>
 
-      {/* Excel Import Preview */}
+      {/* Excel Import Preview + Column Mapper */}
       {previewRows && (
-        <Card className="border-orange-200 bg-orange-50/40 p-4">
+        <Card className="border-orange-200 bg-orange-50/40 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h4 className="text-sm font-semibold text-slate-900">
-                Import Preview ({previewRows.length} rows detected)
+                Import Preview ({previewRows.length} rows · {excelHeaders.length} columns detected)
               </h4>
               {duplicateIds.length > 0 ? (
                 <p className="mt-0.5 flex items-center gap-1.5 text-xs font-medium text-amber-700">
@@ -408,12 +477,12 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
               ) : (
                 <p className="mt-0.5 flex items-center gap-1.5 text-xs text-emerald-700">
                   <CheckCircle2 className="h-3.5 w-3.5" />
-                  Zero duplicate Unique_IDs! Ready to import.
+                  Zero duplicate Unique_IDs! Extra columns auto-create Custom Columns.
                 </p>
               )}
             </div>
             <div className="flex items-center gap-2">
-              <Button size="sm" variant="secondary" onClick={() => setPreviewRows(null)}>
+              <Button size="sm" variant="secondary" onClick={() => { setRawExcelRows(null); setExcelHeaders([]); }}>
                 Cancel
               </Button>
               <Button size="sm" variant="accent" onClick={confirmImport} disabled={importing}>
@@ -422,16 +491,42 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
             </div>
           </div>
 
-          <div className="mt-3 max-h-56 overflow-auto rounded-lg border border-slate-200 bg-white">
+          {/* Interactive Column Heading Mapper */}
+          <div className="rounded-lg border border-orange-200/70 bg-white p-3">
+            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              Excel Column Mapping (Unrecognized headings auto-create Custom Columns)
+            </p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {excelHeaders.map((h) => (
+                <div key={h} className="flex items-center justify-between gap-2 rounded border border-slate-100 bg-slate-50/70 px-2.5 py-1.5 text-xs">
+                  <span className="truncate font-medium text-slate-700" title={h}>{h}</span>
+                  <Select
+                    value={colMapping[h] || '__custom__'}
+                    onChange={(e) => setColMapping((prev) => ({ ...prev, [h]: e.target.value }))}
+                    className="w-44 text-[11px]"
+                  >
+                    {STANDARD_FIELD_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </Select>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="max-h-56 overflow-auto rounded-lg border border-slate-200 bg-white">
             <table className="w-full text-left text-xs">
               <thead className="sticky top-0 bg-slate-50 text-[11px] uppercase text-slate-500">
                 <tr>
                   <th className="px-3 py-2">Unique ID</th>
                   <th className="px-3 py-2">Full Name</th>
                   <th className="px-3 py-2">Mandal</th>
-                  <th className="px-3 py-2">Zone / Kshetra</th>
+                  <th className="px-3 py-2">Zone / City</th>
                   <th className="px-3 py-2">Seva Role</th>
                   <th className="px-3 py-2">Mobile</th>
+                  {customColsInImport.map((c) => (
+                    <th key={c} className="px-3 py-2 text-orange-700">{c}</th>
+                  ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -443,6 +538,9 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
                     <td className="px-3 py-1.5 text-slate-600">{r.zoneKshetra || '—'}</td>
                     <td className="px-3 py-1.5 text-slate-600">{r.sevaRole || '—'}</td>
                     <td className="px-3 py-1.5 text-slate-500">{r.mobileNo || '—'}</td>
+                    {customColsInImport.map((c) => (
+                      <td key={c} className="px-3 py-1.5 text-slate-600">{r.customFields?.[c] || '—'}</td>
+                    ))}
                   </tr>
                 ))}
               </tbody>
@@ -488,13 +586,16 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
                 <th className="px-4 py-2.5">Zone / Kshetra</th>
                 <th className="px-4 py-2.5">Seva Role</th>
                 <th className="px-4 py-2.5">Mobile</th>
+                {rosterCustomCols.map((c) => (
+                  <th key={c} className="px-4 py-2.5 text-orange-700">{c}</th>
+                ))}
                 <th className="px-4 py-2.5 text-right">Badge / Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filteredRoster.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
+                  <td colSpan={7 + rosterCustomCols.length} className="px-4 py-10 text-center text-slate-400">
                     {roster.length === 0
                       ? 'No participants imported yet. Click "Import Excel / CSV" to upload your Shivir roster.'
                       : 'No matching participants found.'}
@@ -518,6 +619,9 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
                     <td className="px-4 py-2.5 text-slate-600">{r.zoneKshetra || '—'}</td>
                     <td className="px-4 py-2.5 text-slate-600">{r.sevaRole || '—'}</td>
                     <td className="px-4 py-2.5 text-slate-500">{r.mobileNo || '—'}</td>
+                    {rosterCustomCols.map((c) => (
+                      <td key={c} className="px-4 py-2.5 text-slate-600">{r.customFields?.[c] || '—'}</td>
+                    ))}
                     <td className="px-4 py-2.5 text-right">
                       <div className="inline-flex items-center gap-1">
                         <Button
@@ -584,40 +688,73 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
             </div>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Mandal</label>
-              <Input
-                value={newMember.mandal}
-                onChange={(e) => setNewMember({ ...newMember, mandal: e.target.value })}
-                placeholder="e.g. Bal Mandal"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Zone / Kshetra</label>
-              <Input
-                value={newMember.zoneKshetra}
-                onChange={(e) => setNewMember({ ...newMember, zoneKshetra: e.target.value })}
-                placeholder="e.g. Vaishali Nagar"
-              />
-            </div>
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Seva Role</label>
-              <Input
-                value={newMember.sevaRole}
-                onChange={(e) => setNewMember({ ...newMember, sevaRole: e.target.value })}
-                placeholder="e.g. Karyakar / Participant"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Mobile No</label>
-              <Input
-                value={newMember.mobileNo}
-                onChange={(e) => setNewMember({ ...newMember, mobileNo: e.target.value })}
-                placeholder="10-digit mobile"
-              />
-            </div>
+            {formCfg.showMandal && (
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">Mandal</label>
+                <Input
+                  value={newMember.mandal}
+                  onChange={(e) => setNewMember({ ...newMember, mandal: e.target.value })}
+                  placeholder="e.g. Bal Mandal"
+                />
+              </div>
+            )}
+            {formCfg.showZone && (
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  {formCfg.zoneLabel || 'Zone / Kshetra'}
+                </label>
+                <Input
+                  value={newMember.zoneKshetra}
+                  onChange={(e) => setNewMember({ ...newMember, zoneKshetra: e.target.value })}
+                  placeholder="e.g. Vaishali Nagar"
+                />
+              </div>
+            )}
+            {formCfg.showSevaRole && (
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">Seva Role</label>
+                <Input
+                  value={newMember.sevaRole}
+                  onChange={(e) => setNewMember({ ...newMember, sevaRole: e.target.value })}
+                  placeholder="e.g. Karyakar / Participant"
+                />
+              </div>
+            )}
+            {formCfg.showMobile && (
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">Mobile No</label>
+                <Input
+                  value={newMember.mobileNo}
+                  onChange={(e) => setNewMember({ ...newMember, mobileNo: e.target.value })}
+                  placeholder="10-digit mobile"
+                />
+              </div>
+            )}
+            {formCfg.showStatus && (
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">Status</label>
+                <Input
+                  value={newMember.status}
+                  onChange={(e) => setNewMember({ ...newMember, status: e.target.value })}
+                  placeholder="Walk-in / Confirmed"
+                />
+              </div>
+            )}
+            {rosterCustomCols.map((col) => (
+              <div key={col}>
+                <label className="mb-1 block text-xs font-medium text-orange-700">{col}</label>
+                <Input
+                  value={newMember.customFields?.[col] || ''}
+                  onChange={(e) =>
+                    setNewMember({
+                      ...newMember,
+                      customFields: { ...(newMember.customFields || {}), [col]: e.target.value },
+                    })
+                  }
+                  placeholder={col}
+                />
+              </div>
+            ))}
           </div>
           <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
             <Button type="button" variant="secondary" onClick={() => setAddOpen(false)}>
