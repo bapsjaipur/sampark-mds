@@ -1,9 +1,11 @@
 // src/components/shivir/ShivirScannerTab.jsx
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { Html5Qrcode } from 'html5-qrcode';
 import {
   QrCode, Camera, CameraOff, Keyboard, CheckCircle2,
   AlertTriangle, XCircle, Search, WifiOff, RefreshCw, ShieldCheck, History, Eye,
+  Maximize2, X,
 } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -65,9 +67,14 @@ export default function ShivirScannerTab({
 
   // 3-State Feedback Banner: { state: 'success' | 'duplicate' | 'error', title, subtitle, meta, time }
   const [feedback, setFeedback] = useState(null);
+  const [lastScannedPerson, setLastScannedPerson] = useState(null);
   const [recentScans, setRecentScans] = useState([]);
   const [historySearch, setHistorySearch] = useState('');
   const [detailPerson, setDetailPerson] = useState(null);
+
+  // Full-Screen 50/50 Mobile Scanner Mode
+  const [fullScreenOpen, setFullScreenOpen] = useState(false);
+  const fsQrRef = useRef(null);
 
   // Fast O(1) lookup maps (by Original Unique_ID and by Pre-Printed activeCardCode)
   const { rosterMap, cardCodeMap } = useMemo(() => {
@@ -138,6 +145,7 @@ export default function ShivirScannerTab({
 
       if (!person) {
         playErrorBuzz();
+        setLastScannedPerson(null);
         setFeedback({
           state: 'error',
           title: `Invalid / Unassigned ID: ${cleaned}`,
@@ -166,6 +174,7 @@ export default function ShivirScannerTab({
       }
 
       const uid = String(person.uniqueId || person.id).trim().toUpperCase();
+      setLastScannedPerson(person);
 
       // 2. Duplicate Check for the Selected Session
       const existing = sessionAttendanceMap.get(uid);
@@ -268,6 +277,60 @@ export default function ShivirScannerTab({
     };
   }, [stopCamera]);
 
+  const stopFullScreenCamera = useCallback(async () => {
+    const inst = fsQrRef.current;
+    fsQrRef.current = null;
+    if (inst) {
+      try {
+        if (inst.isScanning) await inst.stop();
+        inst.clear();
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const enterFullScreen = async () => {
+    await stopCamera();
+    setFullScreenOpen(true);
+  };
+
+  const exitFullScreen = async () => {
+    await stopFullScreenCamera();
+    setFullScreenOpen(false);
+  };
+
+  useEffect(() => {
+    if (!fullScreenOpen) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      if (cancelled) return;
+      try {
+        const inst = new Html5Qrcode('shivir-qr-fullscreen-region');
+        fsQrRef.current = inst;
+        await inst.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: { width: 200, height: 200 } },
+          (decodedText) => {
+            const now = Date.now();
+            const code = String(decodedText || '').trim().toUpperCase();
+            if (lastScanRef.current.code === code && now - lastScanRef.current.time < 2500) return;
+            lastScanRef.current = { code, time: now };
+            processScan(code, 'QR');
+          },
+          () => {}
+        );
+      } catch {
+        // fallback to manual ID in full-screen if camera unavailable
+      }
+    }, 150);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      stopFullScreenCamera();
+    };
+  }, [fullScreenOpen, processScan, stopFullScreenCamera]);
+
   const handleManualSubmit = (e) => {
     e.preventDefault();
     if (!manualId.trim()) return;
@@ -357,15 +420,26 @@ export default function ShivirScannerTab({
                 <span className="text-xs font-normal text-slate-500">/ {roster.length}</span>
               </p>
             </div>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => processScan('TEST-001', 'Manual')}
-              title="Run TEST-001 verification scan"
-            >
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-              Test Scan
-            </Button>
+            <div className="flex items-center gap-1.5">
+              <Button
+                size="sm"
+                variant="accent"
+                onClick={enterFullScreen}
+                title="Open 50/50 Full-Screen Mobile Scanner"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+                Full Screen
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => processScan('TEST-001', 'Manual')}
+                title="Run TEST-001 verification scan"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                Test
+              </Button>
+            </div>
           </div>
         </div>
 
@@ -674,6 +748,121 @@ export default function ShivirScannerTab({
           </div>
         )}
       </Modal>
+
+      {/* Full-Screen 50/50 Mobile Gate Scanner Portal */}
+      {fullScreenOpen &&
+        createPortal(
+          <div className="fixed inset-0 z-50 flex flex-col bg-slate-950">
+            {/* TOP 50%: Camera QR Scanner + Header + Quick ID Input */}
+            <div className="flex h-[50dvh] flex-col justify-between bg-slate-950 p-3 text-white">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold text-orange-400">
+                    {currentSession?.sessionId || 'Session'} · {gateName}
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    Headcount: <strong className="text-white">{sessionAttendanceMap.size}</strong> / {roster.length}
+                    {!isOnline ? ' · Offline Mode' : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={exitFullScreen}
+                  className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700"
+                >
+                  <X className="h-4 w-4" /> Exit
+                </button>
+              </div>
+
+              <div className="my-1.5 flex-1 min-h-0 overflow-hidden rounded-xl border border-slate-800 bg-black flex items-center justify-center">
+                <div id="shivir-qr-fullscreen-region" className="w-full h-full" />
+              </div>
+
+              <form onSubmit={handleManualSubmit} className="flex gap-1.5">
+                <Input
+                  value={manualId}
+                  onChange={(e) => setManualId(e.target.value)}
+                  placeholder="Type Unique ID (e.g. BM-001)…"
+                  className="h-8 bg-slate-900 border-slate-700 text-xs font-mono uppercase text-white placeholder:text-slate-500"
+                />
+                <Button type="submit" size="sm" variant="accent">Mark</Button>
+              </form>
+            </div>
+
+            {/* BOTTOM 50%: Scanned Person Details + Scrollable History */}
+            <div className="h-[50dvh] overflow-y-auto rounded-t-2xl bg-white p-4 space-y-4">
+              {feedback ? (
+                <div
+                  className={cn(
+                    'rounded-xl border-2 p-3.5',
+                    feedback.state === 'success' && 'border-emerald-500 bg-emerald-50 text-emerald-950',
+                    feedback.state === 'duplicate' && 'border-amber-500 bg-amber-50 text-amber-950',
+                    feedback.state === 'error' && 'border-rose-500 bg-rose-50 text-rose-950'
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-bold">{feedback.title}</p>
+                    <span className="text-[11px] opacity-75">{feedback.time}</span>
+                  </div>
+                  <p className="mt-0.5 text-xs font-medium">{feedback.subtitle}</p>
+                  {feedback.meta && <p className="mt-1 text-[11px] opacity-75">{feedback.meta}</p>}
+
+                  {lastScannedPerson && (
+                    <div className="mt-2.5 grid grid-cols-2 gap-1.5 border-t border-black/10 pt-2 text-[11px]">
+                      <div>
+                        <span className="opacity-60">Zone:</span>{' '}
+                        <strong>{lastScannedPerson.zoneKshetra || '—'}</strong>
+                      </div>
+                      <div>
+                        <span className="opacity-60">Mobile:</span>{' '}
+                        <strong>{lastScannedPerson.mobileNo || '—'}</strong>
+                      </div>
+                      {lastScannedPerson.customFields &&
+                        Object.entries(lastScannedPerson.customFields).map(([k, v]) => (
+                          <div key={k}>
+                            <span className="opacity-60">{k}:</span> <strong>{v || '—'}</strong>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-400">
+                  Point camera at a QR badge — scanned person details will appear here.
+                </div>
+              )}
+
+              {/* Scroll down for Session History */}
+              <div>
+                <h4 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">
+                  <History className="h-3.5 w-3.5 text-orange-600" />
+                  Session History ({sessionHistory.length})
+                </h4>
+                <div className="divide-y divide-slate-100 rounded-lg border border-slate-100">
+                  {sessionHistory.slice(0, 50).map((row) => (
+                    <div key={row.id || `${row.sessionId}_${row.uniqueId}`} className="flex items-center justify-between px-3 py-2 text-xs">
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-slate-900">
+                          <span className="font-mono text-orange-600">{row.uniqueId}</span> · {row.person?.fullName || '—'}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {row.person?.mandal || '—'} · By {row.scannedBy || 'Volunteer'}
+                        </p>
+                      </div>
+                      <span className="shrink-0 text-[11px] text-slate-400">
+                        {row.clientTimestamp ? new Date(row.clientTimestamp).toLocaleTimeString() : '—'}
+                      </span>
+                    </div>
+                  ))}
+                  {sessionHistory.length === 0 && (
+                    <p className="p-4 text-center text-xs text-slate-400">No scans yet for this session.</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

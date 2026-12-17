@@ -191,15 +191,30 @@ export default function QrStickerStudioModal({ open, onClose, shivir, roster }) 
         const idxOnPage = i % perPage;
         if (i > 0 && idxOnPage === 0) doc.addPage([sheetMm.w, sheetMm.h]);
 
+        if (idxOnPage === 0) {
+          // Solid white full-sheet background so CorelDRAW reads exact sheet size
+          doc.setFillColor(255, 255, 255);
+          doc.rect(0, 0, sheetMm.w, sheetMm.h, 'F');
+        }
+
         const col = idxOnPage % cols;
         const row = Math.floor(idxOnPage / cols);
         const x = marginX + col * (stickerW + gapX);
         const y = marginY + row * (stickerH + gapY);
 
         if (cfg.cutBorder) {
-          doc.setDrawColor(203, 213, 225);
-          doc.setLineWidth(0.2);
-          doc.rect(x, y, stickerW, stickerH);
+          doc.setDrawColor(15, 23, 42);
+          doc.setLineWidth(0.15);
+          const len = 2;
+          const off = 0.4;
+          doc.line(x - off - len, y, x - off, y);
+          doc.line(x, y - off - len, x, y - off);
+          doc.line(x + stickerW + off, y, x + stickerW + off + len, y);
+          doc.line(x + stickerW, y - off - len, x + stickerW, y - off);
+          doc.line(x - off - len, y + stickerH, x - off, y + stickerH);
+          doc.line(x, y + stickerH + off, x, y + stickerH + off + len);
+          doc.line(x + stickerW + off, y + stickerH, x + stickerW + off + len, y + stickerH);
+          doc.line(x + stickerW, y + stickerH + off, x + stickerW, y + stickerH + off + len);
         }
 
         const person = activeItems[i];

@@ -86,6 +86,24 @@ function getFontCss(fontKey) {
   return FONT_OPTIONS.find((f) => f.value === fontKey)?.css || 'Helvetica, Arial, sans-serif';
 }
 
+/** Draws professional print-shop corner crop marks outside each card (never touches card artwork) */
+function drawCornerCropMarks(doc, x, y, w, h, len = 2.5, offset = 0.6) {
+  doc.setDrawColor(15, 23, 42);
+  doc.setLineWidth(0.15);
+  // Top-left
+  doc.line(x - offset - len, y, x - offset, y);
+  doc.line(x, y - offset - len, x, y - offset);
+  // Top-right
+  doc.line(x + w + offset, y, x + w + offset + len, y);
+  doc.line(x + w, y - offset - len, x + w, y - offset);
+  // Bottom-left
+  doc.line(x - offset - len, y + h, x - offset, y + h);
+  doc.line(x, y + h + offset, x, y + h + offset + len);
+  // Bottom-right
+  doc.line(x + w + offset, y + h, x + w + offset + len, y + h);
+  doc.line(x + w, y + h + offset, x + w, y + h + offset + len);
+}
+
 /** Auto-shrink font size in jsPDF for built-in vector fonts */
 function drawAutoFitText(doc, text, xMm, yMm, maxWidthMm, basePt, minPt = 5.5, align = 'left') {
   const str = String(text || '').trim();
@@ -336,11 +354,16 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
       const idxOnPage = i % perPage;
       if (i > 0 && idxOnPage === 0) doc.addPage([sheet.w, sheet.h]);
 
-      if (idxOnPage === 0 && showMarginGuide) {
-        doc.setDrawColor(56, 189, 248);
-        doc.setLineDashPattern([2, 2], 0);
-        doc.rect(marginX, marginY, sheet.w - marginX * 2, sheet.h - marginY * 2);
-        doc.setLineDashPattern([], 0);
+      if (idxOnPage === 0) {
+        // Solid white full-sheet background so CorelDRAW/Illustrator reads exact sheet MediaBox
+        doc.setFillColor(255, 255, 255);
+        doc.rect(0, 0, sheet.w, sheet.h, 'F');
+        if (showMarginGuide) {
+          doc.setDrawColor(56, 189, 248);
+          doc.setLineDashPattern([2, 2], 0);
+          doc.rect(marginX, marginY, sheet.w - marginX * 2, sheet.h - marginY * 2);
+          doc.setLineDashPattern([], 0);
+        }
       }
 
       const col = idxOnPage % cols;
@@ -356,9 +379,7 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
       }
 
       if (cropMarks) {
-        doc.setDrawColor(203, 213, 225);
-        doc.setLineWidth(0.2);
-        doc.rect(x, y, cardW, cardH);
+        drawCornerCropMarks(doc, x, y, cardW, cardH);
       }
 
       const person = list[i];
