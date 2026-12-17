@@ -58,19 +58,18 @@ export default function ShivirPage() {
 
   const canManage = useMemo(
     () =>
-      ['manage_events', 'manage_users', 'import_data'].some((p) =>
+      ['shivir_admin', 'manage_users', 'manage_roles'].some((p) =>
         permissions?.includes(p)
       ),
     [permissions]
   );
 
   const canScan = useMemo(
-    () =>
-      ['manage_attendance', 'edit_contacts', 'manage_events', 'import_data', 'manage_users'].some(
-        (p) => permissions?.includes(p)
-      ),
-    [permissions]
+    () => canManage || Boolean(permissions?.includes('shivir_attendance')),
+    [canManage, permissions]
   );
+
+  const isAttendanceOnly = !canManage && canScan;
 
   const [shivirs, setShivirs] = useState([]);
   const [selectedShivirId, setSelectedShivirId] = useState(() => localStorage.getItem('mds_active_shivir_id') || '');
@@ -359,35 +358,37 @@ export default function ShivirPage() {
             </div>
           </Card>
 
-          {/* Sub-Tab Navigation */}
-          <div className="flex gap-1 overflow-x-auto border-b border-slate-200 pb-px">
-            {TABS.map((t) => {
-              if (t.key === 'scanner' && !canScan) return null;
-              if (t.key === 'settings' && !canManage) return null;
-              const Icon = t.icon;
-              const active = activeTab === t.key;
-              return (
-                <button
-                  key={t.key}
-                  onClick={() => setActiveTab(t.key)}
-                  className={cn(
-                    'flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3.5 py-2.5 text-xs font-semibold transition-colors',
-                    active
-                      ? 'border-orange-600 text-orange-600'
-                      : 'border-transparent text-slate-500 hover:text-slate-800'
-                  )}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {t.label}
-                </button>
-              );
-            })}
-          </div>
+          {/* Sub-Tab Navigation (hidden for Shivir Attendance-only volunteers for a focused QR-only UI) */}
+          {!isAttendanceOnly && (
+            <div className="flex gap-1 overflow-x-auto border-b border-slate-200 pb-px">
+              {TABS.map((t) => {
+                if (t.key === 'scanner' && !canScan) return null;
+                if (t.key === 'settings' && !canManage) return null;
+                const Icon = t.icon;
+                const active = activeTab === t.key;
+                return (
+                  <button
+                    key={t.key}
+                    onClick={() => setActiveTab(t.key)}
+                    className={cn(
+                      'flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3.5 py-2.5 text-xs font-semibold transition-colors',
+                      active
+                        ? 'border-orange-600 text-orange-600'
+                        : 'border-transparent text-slate-500 hover:text-slate-800'
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* Active Sub-Tab Content */}
           {selectedShivir && (
             <div>
-              {activeTab === 'dashboard' && (
+              {!isAttendanceOnly && activeTab === 'dashboard' && (
                 <ShivirDashboardTab
                   shivir={selectedShivir}
                   shivirs={shivirs}
@@ -396,7 +397,7 @@ export default function ShivirPage() {
                   mergedAttendance={mergedAttendance}
                 />
               )}
-              {activeTab === 'scanner' && (
+              {(isAttendanceOnly || activeTab === 'scanner') && (
                 <ShivirScannerTab
                   shivir={selectedShivir}
                   sessions={sessions}

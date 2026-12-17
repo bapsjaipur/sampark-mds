@@ -1040,31 +1040,37 @@ service cloud.firestore {
     // offline-first gate attendance scanning.
     // ---------------------------------------------------------------------
     match /shivirs/{shivirId} {
-      allow read: if volunteerExists() && canReadEvents();
-      allow create, update, delete: if volunteerExists() &&
-        ctx().perms.hasAny(['manage_events', 'manage_users', 'import_data']);
+      function canReadShivir() {
+        return ctx().perms.hasAny(['shivir_admin', 'shivir_attendance', 'manage_users', 'manage_roles']);
+      }
+      function isShivirAdmin() {
+        return ctx().perms.hasAny(['shivir_admin', 'manage_users', 'manage_roles']);
+      }
+      function canMarkShivirAttendance() {
+        return ctx().perms.hasAny(['shivir_admin', 'shivir_attendance', 'manage_users', 'manage_roles']);
+      }
+
+      allow read: if volunteerExists() && canReadShivir();
+      allow create, update, delete: if volunteerExists() && isShivirAdmin();
 
       match /sessions/{sessionId} {
-        allow read: if volunteerExists() && canReadEvents();
-        allow create, update, delete: if volunteerExists() &&
-          ctx().perms.hasAny(['manage_events', 'manage_users', 'import_data']);
+        allow read: if volunteerExists() && canReadShivir();
+        allow create, update, delete: if volunteerExists() && isShivirAdmin();
       }
 
       match /roster/{uniqueId} {
-        allow read: if volunteerExists() && canReadEvents();
-        allow create, update, delete: if volunteerExists() &&
-          ctx().perms.hasAny(['manage_events', 'manage_users', 'import_data', 'manage_attendance', 'edit_contacts']);
+        allow read: if volunteerExists() && canReadShivir();
+        allow create, update, delete: if volunteerExists() && isShivirAdmin();
       }
 
       match /attendance/{logId} {
-        allow read: if volunteerExists() && canReadEvents();
-        allow create, update, delete: if volunteerExists() && canMarkAttendance();
+        allow read: if volunteerExists() && canReadShivir();
+        allow create, update, delete: if volunteerExists() && canMarkShivirAttendance();
       }
 
       match /agenda/{itemId} {
-        allow read: if volunteerExists() && canReadEvents();
-        allow create, update, delete: if volunteerExists() &&
-          ctx().perms.hasAny(['manage_events', 'manage_users', 'import_data']);
+        allow read: if volunteerExists() && canReadShivir();
+        allow create, update, delete: if volunteerExists() && isShivirAdmin();
       }
     }
   }

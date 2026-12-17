@@ -196,7 +196,7 @@ const NAV = {
   },
   shivir: {
     to: '/shivir', label: 'Shivir', icon: Presentation,
-    anyOf: ['manage_events', 'manage_attendance', 'view_all_contacts', 'view_assigned_contacts', 'edit_contacts'],
+    anyOf: ['shivir_admin', 'shivir_attendance', 'manage_users'],
   },
 };
 

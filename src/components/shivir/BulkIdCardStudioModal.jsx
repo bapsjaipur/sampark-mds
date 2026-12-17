@@ -6,7 +6,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import QRCode from 'qrcode';
 import jsPDF from 'jspdf';
-import { Upload, Printer, RotateCcw, Image as ImageIcon, Eye } from 'lucide-react';
+import { Upload, Printer, RotateCcw, Image as ImageIcon, Eye, ExternalLink } from 'lucide-react';
 import Modal from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Input, Select } from '../ui/Input';
@@ -20,6 +20,7 @@ const SHEET_PRESETS = {
   '13x19': { label: '13 × 19 in (330.2 × 482.6 mm)', w: 330.2, h: 482.6 },
   A3: { label: 'A3 (297 × 420 mm)', w: 297, h: 420 },
   Letter: { label: 'Letter (215.9 × 279.4 mm)', w: 215.9, h: 279.4 },
+  custom: { label: 'Custom Sheet Size (mm)…', w: 210, h: 297 },
 };
 
 const LAYOUT_STORAGE_KEY = 'mds_shivir_id_card_layout_v1';
@@ -36,6 +37,8 @@ const DEFAULT_FIELDS = {
 
 const DEFAULT_SETTINGS = {
   sheetKey: '12x18',
+  customSheetW: 304.8,
+  customSheetH: 457.2,
   cardW: 86,
   cardH: 54,
   marginX: 10,
@@ -97,6 +100,9 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
   const [sampleQrUrl, setSampleQrUrl] = useState('');
   const [generating, setGenerating] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [previewingSheet, setPreviewingSheet] = useState(false);
+  const cardBoxRef = useRef(null);
+  const draggingKeyRef = useRef(null);
 
   useEffect(() => {
     if (!open || templateDataUrl || !shivir?.id) return;
@@ -152,7 +158,16 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
       .catch(() => setSampleQrUrl(''));
   }, [open, samplePerson, shivir]);
 
-  const sheet = SHEET_PRESETS[settings.sheetKey] || SHEET_PRESETS.A4;
+  const sheet = useMemo(() => {
+    if (settings.sheetKey === 'custom') {
+      return {
+        label: 'Custom',
+        w: Math.max(40, Number(settings.customSheetW) || 210),
+        h: Math.max(40, Number(settings.customSheetH) || 297),
+      };
+    }
+    return SHEET_PRESETS[settings.sheetKey] || SHEET_PRESETS.A4;
+  }, [settings.sheetKey, settings.customSheetW, settings.customSheetH]);
 
   // Calculate how many cards fit on the chosen sheet with margins & gaps
   const grid = useMemo(() => {
@@ -224,6 +239,108 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
     }));
   };
 
+  /** Drag-and-drop & click-to-place cursor handler on the card preview */
+  const moveFieldToPointer = (clientX, clientY, key) => {
+    const box = cardBoxRef.current;
+    if (!box || !key) return;
+    const rect = box.getBoundingClientRect();
+    const xPct = Math.round(Math.max(0, Math.min(98, ((clientX - rect.left) / rect.width) * 100)) * 10) / 10;
+    const yPct = Math.round(Math.max(2, Math.min(98, ((clientY - rect.top) / rect.height) * 100)) * 10) / 10;
+    updateField(key, { x: xPct, y: yPct });
+  };
+
+  const buildPdfDoc = async (list, { showMarginGuide = false } = {}) => {
+    const doc = new jsPDF({
+      unit: 'mm',
+      format: [sheet.w, sheet.h],
+      orientation: sheet.w > sheet.h ? 'landscape' : 'portrait',
+      compress: false,
+    });
+
+    const { cols, perPage } = grid;
+    const { cardW, cardH, marginX, marginY, gapX, gapY, cropMarks, fields } = settings;
+
+    for (let i = 0; i < list.length; i++) {
+      if (i % 20 === 0) {
+        setProgress(i + 1);
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      const idxOnPage = i % perPage;
+      if (i > 0 && idxOnPage === 0) doc.addPage([sheet.w, sheet.h]);
+
+      if (idxOnPage === 0 && showMarginGuide) {
+        doc.setDrawColor(56, 189, 248);
+        doc.setLineDashPattern([2, 2], 0);
+        doc.rect(marginX, marginY, sheet.w - marginX * 2, sheet.h - marginY * 2);
+        doc.setLineDashPattern([], 0);
+      }
+
+      const col = idxOnPage % cols;
+      const row = Math.floor(idxOnPage / cols);
+      const x = marginX + col * (cardW + gapX);
+      const y = marginY + row * (cardH + gapY);
+
+      if (templateDataUrl) {
+        doc.addImage(templateDataUrl, templateFormat, x, y, cardW, cardH, undefined, 'NONE');
+      } else {
+        doc.setFillColor(255, 255, 255);
+        doc.rect(x, y, cardW, cardH, 'F');
+      }
+
+      if (cropMarks) {
+        doc.setDrawColor(203, 213, 225);
+        doc.setLineWidth(0.2);
+        doc.rect(x, y, cardW, cardH);
+      }
+
+      const person = list[i];
+
+      if (fields.qr.enabled) {
+        const qrUrl = await QRCode.toDataURL(getQrPayload(person, shivir), {
+          width: 600,
+          margin: 1,
+          errorCorrectionLevel: 'M',
+        });
+        const qx = x + (fields.qr.x / 100) * cardW;
+        const qy = y + (fields.qr.y / 100) * cardH;
+        doc.addImage(qrUrl, 'PNG', qx, qy, fields.qr.sizeMm, fields.qr.sizeMm, undefined, 'NONE');
+      }
+
+      const textKeys = ['uniqueId', 'fullName', 'mandal', 'zoneKshetra', 'sevaRole', 'mobileNo'];
+      for (const k of textKeys) {
+        const f = fields[k];
+        if (!f?.enabled) continue;
+        const val = person[k];
+        if (!val) continue;
+
+        const tx = x + (f.x / 100) * cardW;
+        const ty = y + (f.y / 100) * cardH;
+        doc.setTextColor(f.color || '#0f172a');
+        doc.setFont('helvetica', f.bold ? 'bold' : 'normal');
+        drawAutoFitText(doc, val, tx, ty, f.maxW || 40, f.fontSize || 9, 5.5, f.align || 'left');
+      }
+    }
+    return doc;
+  };
+
+  const handlePreviewOneSheet = async () => {
+    if (!roster.length) {
+      showToast({ type: 'info', message: 'Roster is empty.' });
+      return;
+    }
+    setPreviewingSheet(true);
+    try {
+      const sampleList = roster.slice(0, grid.perPage);
+      const doc = await buildPdfDoc(sampleList, { showMarginGuide: true });
+      const blobUrl = doc.output('bloburl');
+      window.open(blobUrl, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      showToast({ type: 'error', message: `Preview failed: ${err?.message || err}` });
+    } finally {
+      setPreviewingSheet(false);
+    }
+  };
+
   const handleGeneratePDF = async () => {
     if (!roster.length) {
       showToast({ type: 'info', message: 'Roster is empty.' });
@@ -232,74 +349,7 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
     setGenerating(true);
     setProgress(0);
     try {
-      const doc = new jsPDF({
-        unit: 'mm',
-        format: [sheet.w, sheet.h],
-        orientation: sheet.w > sheet.h ? 'landscape' : 'portrait',
-        compress: false, // Zero PDF stream compression for maximum print sharpness
-      });
-
-      const { cols, perPage } = grid;
-      const { cardW, cardH, marginX, marginY, gapX, gapY, cropMarks, fields } = settings;
-
-      for (let i = 0; i < roster.length; i++) {
-        if (i % 20 === 0) {
-          setProgress(i + 1);
-          await new Promise((r) => setTimeout(r, 0)); // Keep UI responsive for 300-500+ cards
-        }
-        const idxOnPage = i % perPage;
-        if (i > 0 && idxOnPage === 0) doc.addPage([sheet.w, sheet.h]);
-
-        const col = idxOnPage % cols;
-        const row = Math.floor(idxOnPage / cols);
-        const x = marginX + col * (cardW + gapX);
-        const y = marginY + row * (cardH + gapY);
-
-        // 1. Blank Template Background (if uploaded) or clean white card
-        if (templateDataUrl) {
-          doc.addImage(templateDataUrl, templateFormat, x, y, cardW, cardH, undefined, 'NONE');
-        } else {
-          doc.setFillColor(255, 255, 255);
-          doc.rect(x, y, cardW, cardH, 'F');
-        }
-
-        // Optional crop marks / cut border
-        if (cropMarks) {
-          doc.setDrawColor(203, 213, 225);
-          doc.setLineWidth(0.2);
-          doc.rect(x, y, cardW, cardH);
-        }
-
-        const person = roster[i];
-
-        // 2. High-DPI QR Code (600px ~ 760 DPI at 20mm, uncompressed PNG)
-        if (fields.qr.enabled) {
-          const qrUrl = await QRCode.toDataURL(getQrPayload(person, shivir), {
-            width: 600,
-            margin: 1,
-            errorCorrectionLevel: 'M',
-          });
-          const qx = x + (fields.qr.x / 100) * cardW;
-          const qy = y + (fields.qr.y / 100) * cardH;
-          doc.addImage(qrUrl, 'PNG', qx, qy, fields.qr.sizeMm, fields.qr.sizeMm, undefined, 'NONE');
-        }
-
-        // 3. Text Fields with Auto-Shrink Fitting
-        const textKeys = ['uniqueId', 'fullName', 'mandal', 'zoneKshetra', 'sevaRole', 'mobileNo'];
-        for (const k of textKeys) {
-          const f = fields[k];
-          if (!f?.enabled) continue;
-          const val = person[k];
-          if (!val) continue;
-
-          const tx = x + (f.x / 100) * cardW;
-          const ty = y + (f.y / 100) * cardH;
-          doc.setTextColor(f.color || '#0f172a');
-          doc.setFont('helvetica', f.bold ? 'bold' : 'normal');
-          drawAutoFitText(doc, val, tx, ty, f.maxW || 40, f.fontSize || 9, 5.5, f.align || 'left');
-        }
-      }
-
+      const doc = await buildPdfDoc(roster, { showMarginGuide: false });
       doc.save(`Shivir_${shivir?.year || ''}_ID_Cards_${roster.length}.pdf`);
       showToast({
         type: 'success',
@@ -367,6 +417,30 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
             <p className="text-[11px] font-medium text-emerald-700">
               Fits {grid.cols} × {grid.rows} = <strong>{grid.perPage} cards/sheet</strong> ({grid.totalPages} pages for {roster.length} people)
             </p>
+            {settings.sheetKey === 'custom' && (
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <div>
+                  <label className="block text-[10px] text-slate-500">Sheet W (mm)</label>
+                  <Input
+                    type="number"
+                    step="0.5"
+                    value={settings.customSheetW}
+                    onChange={(e) => setSettings((p) => ({ ...p, customSheetW: Number(e.target.value) || 100 }))}
+                    className="text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-500">Sheet H (mm)</label>
+                  <Input
+                    type="number"
+                    step="0.5"
+                    value={settings.customSheetH}
+                    onChange={(e) => setSettings((p) => ({ ...p, customSheetH: Number(e.target.value) || 100 }))}
+                    className="text-xs"
+                  />
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -456,7 +530,20 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
 
             <div className="flex items-center justify-center rounded-lg border border-slate-200 bg-slate-100 p-4">
               <div
-                className="relative overflow-hidden rounded border border-slate-300 bg-white shadow-sm select-none"
+                ref={cardBoxRef}
+                onPointerMove={(e) => {
+                  if (draggingKeyRef.current) {
+                    moveFieldToPointer(e.clientX, e.clientY, draggingKeyRef.current);
+                  }
+                }}
+                onPointerUp={() => { draggingKeyRef.current = null; }}
+                onPointerLeave={() => { draggingKeyRef.current = null; }}
+                onClick={(e) => {
+                  if (e.target === e.currentTarget || e.target.tagName === 'IMG' && e.target.alt === 'Card Template') {
+                    moveFieldToPointer(e.clientX, e.clientY, activeFieldKey);
+                  }
+                }}
+                className="relative overflow-hidden rounded border border-slate-300 bg-white shadow-sm select-none cursor-crosshair touch-none"
                 style={{
                   width: '100%',
                   maxWidth: '340px',
@@ -464,9 +551,9 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
                 }}
               >
                 {templateDataUrl ? (
-                  <img src={templateDataUrl} alt="Card Template" className="h-full w-full object-fill" />
+                  <img src={templateDataUrl} alt="Card Template" draggable={false} className="h-full w-full object-fill pointer-events-none" />
                 ) : (
-                  <div className="flex h-full w-full items-center justify-center text-slate-200">
+                  <div className="flex h-full w-full items-center justify-center text-slate-200 pointer-events-none">
                     <ImageIcon className="h-10 w-10" />
                   </div>
                 )}
@@ -476,8 +563,13 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
                   <img
                     src={sampleQrUrl}
                     alt="QR"
-                    onClick={() => setActiveFieldKey('qr')}
-                    className={`absolute cursor-pointer bg-white ${activeFieldKey === 'qr' ? 'ring-2 ring-orange-500' : ''}`}
+                    draggable={false}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      setActiveFieldKey('qr');
+                      draggingKeyRef.current = 'qr';
+                    }}
+                    className={`absolute cursor-grab active:cursor-grabbing bg-white ${activeFieldKey === 'qr' ? 'ring-2 ring-orange-500' : ''}`}
                     style={{
                       left: `${settings.fields.qr.x}%`,
                       top: `${settings.fields.qr.y}%`,
@@ -495,9 +587,13 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
                   return (
                     <div
                       key={k}
-                      onClick={() => setActiveFieldKey(k)}
-                      className={`absolute cursor-pointer truncate leading-none ${
-                        activeFieldKey === k ? 'rounded bg-orange-100/60 ring-1 ring-orange-500' : ''
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        setActiveFieldKey(k);
+                        draggingKeyRef.current = k;
+                      }}
+                      className={`absolute cursor-grab active:cursor-grabbing truncate leading-none ${
+                        activeFieldKey === k ? 'rounded bg-orange-100/70 ring-1 ring-orange-500' : ''
                       }`}
                       style={{
                         left: `${f.x}%`,
@@ -516,7 +612,7 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
               </div>
             </div>
             <p className="text-[11px] text-slate-400">
-              Click any field on the card or select it on the right to adjust position. Long names/cities automatically shrink to fit Max Width.
+              Drag any QR/text directly on the card, or click anywhere on the card to place the selected field.
             </p>
           </div>
 
@@ -654,8 +750,12 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
             />
             Draw card cut/crop borders
           </label>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button variant="secondary" onClick={onClose}>Close</Button>
+            <Button variant="secondary" onClick={handlePreviewOneSheet} disabled={previewingSheet || !roster.length}>
+              <ExternalLink className="h-4 w-4 text-sky-600" />
+              {previewingSheet ? 'Opening…' : 'Preview 1 Sheet (New Tab)'}
+            </Button>
             <Button variant="accent" onClick={handleGeneratePDF} disabled={generating || !roster.length}>
               <Printer className="h-4 w-4" />
               {generating ? `Generating ${progress}/${roster.length}…` : `Generate ${roster.length} ID Cards PDF`}

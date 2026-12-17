@@ -122,6 +122,9 @@ export const PERMISSIONS = {
   // HIDE_PAST_SABHAS — in Events, show only the upcoming sabha for attendance
   //   marking and hide the "Past" list, so a caller cannot reopen a closed sabha.
   HIDE_PAST_SABHAS: 'hide_past_sabhas',
+  // Dedicated Shivir (Seminar) permissions
+  SHIVIR_ADMIN: 'shivir_admin',
+  SHIVIR_ATTENDANCE: 'shivir_attendance',
 };
 
 export const PERMISSION_LABELS = {
@@ -154,6 +157,8 @@ export const PERMISSION_LABELS = {
   [PERMISSIONS.RECEIVE_SABHA_COVERAGE]: 'Receive Weekly Sabha Coverage (their mandal)',
   [PERMISSIONS.HIDE_ALL_CONTACTS]: 'Hide the All Contacts tab',
   [PERMISSIONS.HIDE_PAST_SABHAS]: 'Hide Past Sabhas (upcoming only)',
+  [PERMISSIONS.SHIVIR_ADMIN]: 'Shivir Admin (Full Seminar Setup, Roster & Reports)',
+  [PERMISSIONS.SHIVIR_ATTENDANCE]: 'Shivir Attendance (Gate QR Scanner Only)',
 };
 
 // Short column headers for the Roles matrix — PERMISSION_LABELS is written for
@@ -189,6 +194,8 @@ export const PERMISSION_SHORT_LABELS = {
   [PERMISSIONS.RECEIVE_SABHA_COVERAGE]: 'Coverage report',
   [PERMISSIONS.HIDE_ALL_CONTACTS]: 'Hide All Contacts',
   [PERMISSIONS.HIDE_PAST_SABHAS]: 'Hide Past Sabhas',
+  [PERMISSIONS.SHIVIR_ADMIN]: 'Shivir Admin',
+  [PERMISSIONS.SHIVIR_ATTENDANCE]: 'Shivir Attendance',
 };
 
 // Groups for the mobile/card rendering of the Roles matrix — a 15-column
@@ -206,6 +213,9 @@ export const PERMISSION_GROUPS = [
     PERMISSIONS.GENERATE_BATCHES, PERMISSIONS.ASSIGN_BATCHES,
     PERMISSIONS.MANAGE_EVENTS, PERMISSIONS.MANAGE_ATTENDANCE, PERMISSIONS.ATTENDANCE_ALL_CONTACTS,
     PERMISSIONS.VIEW_PADHRAMANI,
+  ] },
+  { label: 'Shivir (Seminar)', permissions: [
+    PERMISSIONS.SHIVIR_ADMIN, PERMISSIONS.SHIVIR_ATTENDANCE,
   ] },
   { label: 'Administration', permissions: [
     PERMISSIONS.MANAGE_USERS, PERMISSIONS.MANAGE_SCOPED_VOLUNTEERS, PERMISSIONS.MANAGE_ROLES,
