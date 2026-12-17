@@ -255,7 +255,13 @@ export default function ShivirScannerTab({
       qrInstanceRef.current = inst;
       await inst.start(
         { facingMode: mode },
-        { fps: 10, qrbox: { width: 220, height: 220 } },
+        {
+          fps: 10,
+          qrbox: (vw, vh) => {
+            const size = Math.max(140, Math.floor(Math.min(vw, vh) * 0.65));
+            return { width: size, height: size };
+          },
+        },
         (decodedText) => {
           const now = Date.now();
           const code = String(decodedText || '').trim().toUpperCase();
@@ -335,7 +341,13 @@ export default function ShivirScannerTab({
         fsQrRef.current = inst;
         await inst.start(
           { facingMode },
-          { fps: 10, qrbox: { width: 200, height: 200 } },
+          {
+            fps: 10,
+            qrbox: (vw, vh) => {
+              const size = Math.max(140, Math.floor(Math.min(vw, vh) * 0.65));
+              return { width: size, height: size };
+            },
+          },
           (decodedText) => {
             const now = Date.now();
             const code = String(decodedText || '').trim().toUpperCase();
@@ -567,7 +579,10 @@ export default function ShivirScannerTab({
           </div>
 
           <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-950">
-            <div id={SCANNER_REGION_ID} className="min-h-[240px] w-full" />
+            <div
+              id={SCANNER_REGION_ID}
+              className="min-h-[240px] w-full [&_video]:!w-full [&_video]:!max-h-[340px] [&_video]:!object-contain"
+            />
             {!cameraActive && (
               <div className="flex flex-col items-center justify-center py-8 text-center text-slate-400">
                 <Camera className="h-8 w-8 opacity-50" />
@@ -806,12 +821,12 @@ export default function ShivirScannerTab({
         )}
       </Modal>
 
-      {/* Full-Screen 50/50 Mobile Gate Scanner Portal */}
+      {/* Full-Screen Gate Scanner Portal (Mobile: 50% Top / 50% Bottom; PC/Laptop: 50% Left Full Camera / 50% Right Details) */}
       {fullScreenOpen &&
         createPortal(
-          <div className="fixed inset-0 z-50 flex flex-col bg-slate-950">
-            {/* TOP 50%: Camera QR Scanner + Header + Quick ID Input */}
-            <div className="flex h-[50dvh] flex-col justify-between bg-slate-950 p-3 text-white">
+          <div className="fixed inset-0 z-50 flex flex-col bg-slate-950 md:flex-row">
+            {/* CAMERA PANEL (Mobile: Top 50dvh | PC: Left 50% Full Height) */}
+            <div className="flex h-[50dvh] w-full flex-col justify-between bg-slate-950 p-3 text-white md:h-full md:w-1/2">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <p className="truncate text-xs font-bold text-orange-400">
@@ -851,7 +866,10 @@ export default function ShivirScannerTab({
               </div>
 
               <div className="my-1.5 flex-1 min-h-0 overflow-hidden rounded-xl border border-slate-800 bg-black flex items-center justify-center">
-                <div id="shivir-qr-fullscreen-region" className="w-full h-full" />
+                <div
+                  id="shivir-qr-fullscreen-region"
+                  className="w-full h-full flex items-center justify-center [&_video]:!w-full [&_video]:!h-full [&_video]:!object-contain"
+                />
               </div>
 
               <form onSubmit={handleManualSubmit} className="flex gap-1.5">
@@ -865,8 +883,8 @@ export default function ShivirScannerTab({
               </form>
             </div>
 
-            {/* BOTTOM 50%: Scanned Person Details + Scrollable History */}
-            <div className="h-[50dvh] overflow-y-auto rounded-t-2xl bg-white p-4 space-y-4">
+            {/* DETAILS & HISTORY PANEL (Mobile: Bottom 50dvh | PC: Right 50% Full Height) */}
+            <div className="h-[50dvh] w-full overflow-y-auto rounded-t-2xl bg-white p-4 space-y-4 md:h-full md:w-1/2 md:rounded-none md:border-l md:border-slate-200">
               {feedback ? (
                 <div
                   className={cn(
