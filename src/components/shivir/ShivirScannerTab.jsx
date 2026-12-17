@@ -3,12 +3,13 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { Html5Qrcode } from 'html5-qrcode';
 import {
   QrCode, Camera, CameraOff, Keyboard, CheckCircle2,
-  AlertTriangle, XCircle, Search, WifiOff, RefreshCw, ShieldCheck,
+  AlertTriangle, XCircle, Search, WifiOff, RefreshCw, ShieldCheck, History, Eye,
 } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { Input, Select } from '../ui/Input';
+import Modal from '../ui/Modal';
 import { markShivirAttendance } from '../../services/shivirService';
 import {
   playSuccessBeep,
@@ -65,6 +66,8 @@ export default function ShivirScannerTab({
   // 3-State Feedback Banner: { state: 'success' | 'duplicate' | 'error', title, subtitle, meta, time }
   const [feedback, setFeedback] = useState(null);
   const [recentScans, setRecentScans] = useState([]);
+  const [historySearch, setHistorySearch] = useState('');
+  const [detailPerson, setDetailPerson] = useState(null);
 
   // Fast O(1) lookup maps (by Original Unique_ID and by Pre-Printed activeCardCode)
   const { rosterMap, cardCodeMap } = useMemo(() => {
@@ -287,6 +290,27 @@ export default function ShivirScannerTab({
   }, [roster, lookupQuery]);
 
   const currentSession = sessions.find((s) => s.id === selectedSessionId);
+
+  const sessionHistory = useMemo(() => {
+    const q = historySearch.trim().toLowerCase();
+    return mergedAttendance
+      .filter((a) => a.sessionId === selectedSessionId)
+      .map((a) => {
+        const uid = String(a.uniqueId || '').trim().toUpperCase();
+        const person = rosterMap.get(uid);
+        return { ...a, uniqueId: uid, person };
+      })
+      .filter((row) => {
+        if (!q) return true;
+        return (
+          row.uniqueId.toLowerCase().includes(q) ||
+          String(row.person?.fullName || '').toLowerCase().includes(q) ||
+          String(row.scannedBy || '').toLowerCase().includes(q) ||
+          String(row.gateName || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => String(b.clientTimestamp || '').localeCompare(String(a.clientTimestamp || '')));
+  }, [mergedAttendance, selectedSessionId, rosterMap, historySearch]);
 
   return (
     <div className="space-y-4">
@@ -517,6 +541,139 @@ export default function ShivirScannerTab({
           </Card>
         </div>
       </div>
+
+      {/* Total Session Attendance History & Details */}
+      <Card className="p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+            <History className="h-4 w-4 text-orange-600" />
+            Total Attendance Records — {currentSession?.sessionId || 'Session'} ({sessionHistory.length})
+          </h4>
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <Input
+              value={historySearch}
+              onChange={(e) => setHistorySearch(e.target.value)}
+              placeholder="Filter ID, name, marked by…"
+              className="pl-8 text-xs"
+            />
+          </div>
+        </div>
+
+        <div className="overflow-x-auto rounded-lg border border-slate-100 max-h-72 overflow-y-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="sticky top-0 bg-slate-50 text-[11px] uppercase text-slate-500">
+              <tr>
+                <th className="px-3 py-2">Unique ID</th>
+                <th className="px-3 py-2">Participant</th>
+                <th className="px-3 py-2">Mandal</th>
+                <th className="px-3 py-2">Marked By</th>
+                <th className="px-3 py-2">Gate / Method</th>
+                <th className="px-3 py-2">Time</th>
+                <th className="px-3 py-2 text-right">Details</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {sessionHistory.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
+                    No attendance records for this session yet.
+                  </td>
+                </tr>
+              ) : (
+                sessionHistory.slice(0, 150).map((row) => (
+                  <tr key={row.id || `${row.sessionId}_${row.uniqueId}`} className="hover:bg-slate-50/60">
+                    <td className="px-3 py-2 font-mono font-semibold text-slate-900">{row.uniqueId}</td>
+                    <td className="px-3 py-2 font-medium text-slate-800">{row.person?.fullName || '—'}</td>
+                    <td className="px-3 py-2 text-slate-600">{row.person?.mandal || '—'}</td>
+                    <td className="px-3 py-2 text-slate-600">{row.scannedBy || '—'}</td>
+                    <td className="px-3 py-2 text-slate-500">
+                      {row.gateName || 'Gate'} · <Badge tone="slate">{row.entryMethod || 'QR'}</Badge>
+                    </td>
+                    <td className="px-3 py-2 text-slate-500">
+                      {row.clientTimestamp ? new Date(row.clientTimestamp).toLocaleTimeString() : '—'}
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      {row.person && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setDetailPerson(row.person)}
+                          title="View participant details"
+                        >
+                          <Eye className="h-3.5 w-3.5 text-slate-600" /> View
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
+      {/* Participant Details Modal */}
+      <Modal
+        open={Boolean(detailPerson)}
+        onClose={() => setDetailPerson(null)}
+        title="Participant Details"
+        size="sm"
+      >
+        {detailPerson && (
+          <div className="space-y-3 text-xs">
+            <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+              <p className="font-mono text-sm font-bold text-orange-600">{detailPerson.uniqueId}</p>
+              <p className="mt-0.5 text-base font-bold text-slate-900">{detailPerson.fullName}</p>
+              <p className="text-slate-500">{[detailPerson.mandal, detailPerson.zoneKshetra].filter(Boolean).join(' · ')}</p>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <p className="text-[10px] uppercase text-slate-400">Seva Role</p>
+                <p className="font-medium text-slate-800">{detailPerson.sevaRole || '—'}</p>
+              </div>
+              <div>
+                <p className="text-[10px] uppercase text-slate-400">Mobile No</p>
+                <p className="font-medium text-slate-800">{detailPerson.mobileNo || '—'}</p>
+              </div>
+              <div>
+                <p className="text-[10px] uppercase text-slate-400">Status</p>
+                <p className="font-medium text-slate-800">{detailPerson.status || 'Confirmed'}</p>
+              </div>
+              {detailPerson.activeCardCode && (
+                <div>
+                  <p className="text-[10px] uppercase text-slate-400">Linked Card</p>
+                  <p className="font-mono font-medium text-purple-700">{detailPerson.activeCardCode}</p>
+                </div>
+              )}
+              {detailPerson.customFields &&
+                Object.entries(detailPerson.customFields).map(([k, v]) => (
+                  <div key={k}>
+                    <p className="text-[10px] uppercase text-slate-400">{k}</p>
+                    <p className="font-medium text-slate-800">{v || '—'}</p>
+                  </div>
+                ))}
+            </div>
+            <div className="border-t border-slate-100 pt-2">
+              <p className="mb-1.5 text-[10px] font-semibold uppercase text-slate-400">Sessions Attended</p>
+              <div className="flex flex-wrap gap-1.5">
+                {sessions.map((s) => {
+                  const isPres = mergedAttendance.some(
+                    (a) =>
+                      a.sessionId === s.id &&
+                      String(a.uniqueId).toUpperCase() === String(detailPerson.uniqueId).toUpperCase()
+                  );
+                  return (
+                    <Badge key={s.id} tone={isPres ? 'green' : 'slate'}>
+                      {s.sessionId}: {isPres ? 'Present' : 'Absent'}
+                    </Badge>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

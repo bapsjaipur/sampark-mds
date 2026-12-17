@@ -65,8 +65,11 @@ export default function ShivirPage() {
   );
 
   const canScan = useMemo(
-    () => canManage || Boolean(permissions?.includes('shivir_attendance')),
-    [canManage, permissions]
+    () =>
+      ['shivir_attendance', 'manage_users', 'manage_roles'].some((p) =>
+        permissions?.includes(p)
+      ),
+    [permissions]
   );
 
   const isAttendanceOnly = !canManage && canScan;
@@ -267,18 +270,29 @@ export default function ShivirPage() {
           </p>
         </div>
 
-        {canManage && (
-          <Button
-            variant="accent"
-            size="sm"
-            onClick={() => {
-              setEditingShivir(null);
-              setModalOpen(true);
-            }}
-          >
-            <Plus className="h-4 w-4" /> New Shivir
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {canManage && canScan && shivirs.length > 0 && (
+            <Button
+              variant={activeTab === 'scanner' ? 'primary' : 'secondary'}
+              size="sm"
+              onClick={() => setActiveTab('scanner')}
+            >
+              <QrCode className="h-4 w-4 text-orange-600" /> Mark Attendance
+            </Button>
+          )}
+          {canManage && (
+            <Button
+              variant="accent"
+              size="sm"
+              onClick={() => {
+                setEditingShivir(null);
+                setModalOpen(true);
+              }}
+            >
+              <Plus className="h-4 w-4" /> New Shivir
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Shivir Selector Bar */}

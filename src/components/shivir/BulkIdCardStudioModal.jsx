@@ -67,7 +67,26 @@ function loadSavedSettings() {
   }
 }
 
-/** Auto-shrink font size in jsPDF so text fits inside maxWidthMm without overflowing */
+const BUILTIN_PDF_FONTS = new Set(['helvetica', 'times', 'courier']);
+
+const FONT_OPTIONS = [
+  { value: 'helvetica', label: 'Helvetica (Standard Sans)', css: 'Helvetica, Arial, sans-serif' },
+  { value: 'Poppins', label: 'Poppins (Modern Sans)', css: '"Poppins", sans-serif' },
+  { value: 'Montserrat', label: 'Montserrat (Geometric)', css: '"Montserrat", sans-serif' },
+  { value: 'times', label: 'Times (Classic Serif)', css: '"Times New Roman", serif' },
+  { value: 'courier', label: 'Courier (Monospace)', css: '"Courier New", monospace' },
+  { value: 'Great Vibes', label: 'Great Vibes (Calligraphy)', css: '"Great Vibes", cursive' },
+  { value: 'Dancing Script', label: 'Dancing Script (Calligraphy)', css: '"Dancing Script", cursive' },
+  { value: 'Pacifico', label: 'Pacifico (Bold Script)', css: '"Pacifico", cursive' },
+  { value: 'Cinzel', label: 'Cinzel (Royal Engraved)', css: '"Cinzel", serif' },
+  { value: 'Playfair Display', label: 'Playfair Display (Editorial)', css: '"Playfair Display", serif' },
+];
+
+function getFontCss(fontKey) {
+  return FONT_OPTIONS.find((f) => f.value === fontKey)?.css || 'Helvetica, Arial, sans-serif';
+}
+
+/** Auto-shrink font size in jsPDF for built-in vector fonts */
 function drawAutoFitText(doc, text, xMm, yMm, maxWidthMm, basePt, minPt = 5.5, align = 'left') {
   const str = String(text || '').trim();
   if (!str) return;
@@ -77,7 +96,6 @@ function drawAutoFitText(doc, text, xMm, yMm, maxWidthMm, basePt, minPt = 5.5, a
     pt -= 0.5;
     doc.setFontSize(pt);
   }
-  // If still wider at minPt, truncate cleanly with ellipsis
   let finalStr = str;
   if (doc.getTextWidth(finalStr) > maxWidthMm) {
     while (finalStr.length > 3 && doc.getTextWidth(`${finalStr}…`) > maxWidthMm) {
@@ -86,6 +104,56 @@ function drawAutoFitText(doc, text, xMm, yMm, maxWidthMm, basePt, minPt = 5.5, a
     finalStr = `${finalStr}…`;
   }
   doc.text(finalStr, xMm, yMm, { align });
+}
+
+/** High-DPI canvas renderer for Calligraphy & Google Fonts in jsPDF (zero compression) */
+function drawAutoFitCustomFont(doc, text, xMm, yMm, maxWidthMm, basePt, fontFamily, bold, color, align = 'left') {
+  const str = String(text || '').trim();
+  if (!str) return;
+
+  const pxPerMm = 16; // ~406 DPI crisp text
+  const maxPx = Math.max(20, maxWidthMm * pxPerMm);
+  const ptToPx = (pt) => (pt * 0.352778) * pxPerMm;
+
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  let pt = basePt;
+  const minPt = 5.5;
+  const weight = bold ? '700' : '400';
+
+  ctx.font = `${weight} ${ptToPx(pt)}px ${getFontCss(fontFamily)}`;
+  while (pt > minPt && ctx.measureText(str).width > maxPx) {
+    pt -= 0.5;
+    ctx.font = `${weight} ${ptToPx(pt)}px ${getFontCss(fontFamily)}`;
+  }
+
+  let finalStr = str;
+  if (ctx.measureText(finalStr).width > maxPx) {
+    while (finalStr.length > 3 && ctx.measureText(`${finalStr}…`).width > maxPx) {
+      finalStr = finalStr.slice(0, -1);
+    }
+    finalStr = `${finalStr}…`;
+  }
+
+  const fontPx = ptToPx(pt);
+  const textW = Math.ceil(ctx.measureText(finalStr).width) + 12;
+  const textH = Math.ceil(fontPx * 1.5);
+  canvas.width = textW;
+  canvas.height = textH;
+
+  ctx.font = `${weight} ${fontPx}px ${getFontCss(fontFamily)}`;
+  ctx.fillStyle = color || '#0f172a';
+  ctx.textBaseline = 'alphabetic';
+  const baselineY = Math.ceil(fontPx * 1.05);
+  ctx.fillText(finalStr, 4, baselineY);
+
+  const imgW = textW / pxPerMm;
+  const imgH = textH / pxPerMm;
+  const drawX = align === 'center' ? xMm - imgW / 2 : xMm;
+  const drawY = yMm - baselineY / pxPerMm;
+  doc.addImage(canvas.toDataURL('image/png'), 'PNG', drawX, drawY, imgW, imgH, undefined, 'NONE');
 }
 
 export default function BulkIdCardStudioModal({ open, onClose, shivir, roster }) {
@@ -315,9 +383,25 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
 
         const tx = x + (f.x / 100) * cardW;
         const ty = y + (f.y / 100) * cardH;
-        doc.setTextColor(f.color || '#0f172a');
-        doc.setFont('helvetica', f.bold ? 'bold' : 'normal');
-        drawAutoFitText(doc, val, tx, ty, f.maxW || 40, f.fontSize || 9, 5.5, f.align || 'left');
+        const fontKey = f.fontFamily || 'helvetica';
+        if (BUILTIN_PDF_FONTS.has(fontKey)) {
+          doc.setTextColor(f.color || '#0f172a');
+          doc.setFont(fontKey, f.bold ? 'bold' : 'normal');
+          drawAutoFitText(doc, val, tx, ty, f.maxW || 40, f.fontSize || 9, 5.5, f.align || 'left');
+        } else {
+          drawAutoFitCustomFont(
+            doc,
+            val,
+            tx,
+            ty,
+            f.maxW || 40,
+            f.fontSize || 9,
+            fontKey,
+            Boolean(f.bold),
+            f.color || '#0f172a',
+            f.align || 'left'
+          );
+        }
       }
     }
     return doc;
@@ -512,19 +596,43 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* Left: Live Card Preview */}
           <div className="lg:col-span-7 space-y-2">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
                 <Eye className="h-3.5 w-3.5 text-orange-600" />
                 Single Card Preview
               </span>
-              {roster.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => setSampleIdx((i) => (i + 1) % roster.length)}
-                  className="text-[11px] font-medium text-orange-600 hover:underline"
-                >
-                  Next Person ({sampleIdx + 1}/{roster.length})
-                </button>
+              {roster.length > 0 && (
+                <div className="flex items-center gap-1 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setSampleIdx((i) => (i - 1 + roster.length) % roster.length)}
+                    className="rounded border border-slate-200 bg-white px-2 py-0.5 font-medium text-slate-600 hover:bg-slate-50"
+                  >
+                    ‹ Prev
+                  </button>
+                  <input
+                    type="number"
+                    min={1}
+                    max={roster.length}
+                    value={sampleIdx + 1}
+                    onChange={(e) => {
+                      const n = parseInt(e.target.value, 10);
+                      if (!Number.isNaN(n) && n >= 1 && n <= roster.length) {
+                        setSampleIdx(n - 1);
+                      }
+                    }}
+                    className="w-12 rounded border border-slate-200 bg-white px-1 py-0.5 text-center font-mono text-[11px] text-slate-800"
+                    title="Jump to person number"
+                  />
+                  <span className="text-slate-400">/ {roster.length}</span>
+                  <button
+                    type="button"
+                    onClick={() => setSampleIdx((i) => (i + 1) % roster.length)}
+                    className="rounded border border-slate-200 bg-white px-2 py-0.5 font-medium text-orange-600 hover:bg-orange-50"
+                  >
+                    Next ›
+                  </button>
+                </div>
               )}
             </div>
 
@@ -601,6 +709,7 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
                         transform: f.align === 'center' ? 'translate(-50%, -80%)' : 'translate(0, -80%)',
                         maxWidth: `${(f.maxW / settings.cardW) * 100}%`,
                         fontSize: `${Math.max(7, f.fontSize * 1.1)}px`,
+                        fontFamily: getFontCss(f.fontFamily || 'helvetica'),
                         fontWeight: f.bold ? 700 : 400,
                         color: f.color,
                       }}
@@ -692,6 +801,18 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
                   </div>
                 ) : (
                   <>
+                    <div>
+                      <label className="text-[10px] text-slate-500">Font Style (Standard &amp; Calligraphy)</label>
+                      <Select
+                        value={activeField.fontFamily || 'helvetica'}
+                        onChange={(e) => updateField(activeFieldKey, { fontFamily: e.target.value })}
+                        className="text-xs"
+                      >
+                        {FONT_OPTIONS.map((fo) => (
+                          <option key={fo.value} value={fo.value}>{fo.label}</option>
+                        ))}
+                      </Select>
+                    </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
                         <label className="text-[10px] text-slate-500">Base Font (pt)</label>
