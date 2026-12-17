@@ -1,0 +1,600 @@
+// src/components/shivir/BulkIdCardStudioModal.jsx
+// 100% client-side Variable Data Printing (VDP) ID Card Studio (0 Firebase reads).
+// Upload a blank single ID card template (PNG/JPG), position QR + Excel fields on one
+// card, auto-shrink long names/cities/addresses to fit, and impose onto A4 / A3 / 12x18 / 13x19 sheets.
+
+import { useState, useEffect, useMemo, useRef } from 'react';
+import QRCode from 'qrcode';
+import jsPDF from 'jspdf';
+import { Upload, Printer, RotateCcw, Image as ImageIcon, Eye } from 'lucide-react';
+import Modal from '../ui/Modal';
+import { Button } from '../ui/Button';
+import { Input, Select } from '../ui/Input';
+import { getQrPayload } from '../../services/shivirService';
+import { useToast } from '../../contexts/ToastContext';
+
+const SHEET_PRESETS = {
+  A4: { label: 'A4 (210 × 297 mm)', w: 210, h: 297 },
+  '12x18': { label: '12 × 18 in (304.8 × 457.2 mm)', w: 304.8, h: 457.2 },
+  '13x19': { label: '13 × 19 in (330.2 × 482.6 mm)', w: 330.2, h: 482.6 },
+  A3: { label: 'A3 (297 × 420 mm)', w: 297, h: 420 },
+  Letter: { label: 'Letter (215.9 × 279.4 mm)', w: 215.9, h: 279.4 },
+};
+
+const LAYOUT_STORAGE_KEY = 'mds_shivir_id_card_layout_v1';
+
+const DEFAULT_FIELDS = {
+  qr: { enabled: true, x: 6, y: 18, sizeMm: 22 },
+  uniqueId: { enabled: true, label: 'Unique ID', x: 17, y: 80, maxW: 26, fontSize: 10, color: '#0f172a', bold: true, align: 'center' },
+  fullName: { enabled: true, label: 'Full Name', x: 35, y: 30, maxW: 52, fontSize: 11, color: '#0f172a', bold: true, align: 'left' },
+  mandal: { enabled: true, label: 'Mandal', x: 35, y: 44, maxW: 52, fontSize: 8.5, color: '#ea580c', bold: true, align: 'left' },
+  zoneKshetra: { enabled: true, label: 'City / Zone / Address', x: 35, y: 57, maxW: 52, fontSize: 8, color: '#475569', bold: false, align: 'left' },
+  sevaRole: { enabled: true, label: 'Seva Role', x: 35, y: 70, maxW: 52, fontSize: 8, color: '#334155', bold: true, align: 'left' },
+  mobileNo: { enabled: false, label: 'Mobile No', x: 35, y: 83, maxW: 52, fontSize: 7.5, color: '#64748b', bold: false, align: 'left' },
+};
+
+const DEFAULT_SETTINGS = {
+  sheetKey: '12x18',
+  cardW: 86,
+  cardH: 54,
+  marginX: 10,
+  marginY: 10,
+  gapX: 4,
+  gapY: 4,
+  cropMarks: true,
+  fields: DEFAULT_FIELDS,
+};
+
+function loadSavedSettings() {
+  try {
+    const raw = localStorage.getItem(LAYOUT_STORAGE_KEY);
+    if (!raw) return DEFAULT_SETTINGS;
+    const parsed = JSON.parse(raw);
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      fields: {
+        ...DEFAULT_FIELDS,
+        ...(parsed.fields || {}),
+      },
+    };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+/** Auto-shrink font size in jsPDF so text fits inside maxWidthMm without overflowing */
+function drawAutoFitText(doc, text, xMm, yMm, maxWidthMm, basePt, minPt = 5.5, align = 'left') {
+  const str = String(text || '').trim();
+  if (!str) return;
+  let pt = basePt;
+  doc.setFontSize(pt);
+  while (pt > minPt && doc.getTextWidth(str) > maxWidthMm) {
+    pt -= 0.5;
+    doc.setFontSize(pt);
+  }
+  // If still wider at minPt, truncate cleanly with ellipsis
+  let finalStr = str;
+  if (doc.getTextWidth(finalStr) > maxWidthMm) {
+    while (finalStr.length > 3 && doc.getTextWidth(`${finalStr}…`) > maxWidthMm) {
+      finalStr = finalStr.slice(0, -1);
+    }
+    finalStr = `${finalStr}…`;
+  }
+  doc.text(finalStr, xMm, yMm, { align });
+}
+
+export default function BulkIdCardStudioModal({ open, onClose, shivir, roster }) {
+  const { showToast } = useToast();
+  const tplInputRef = useRef(null);
+
+  const [settings, setSettings] = useState(loadSavedSettings);
+  const [templateDataUrl, setTemplateDataUrl] = useState('');
+  const [templateFormat, setTemplateFormat] = useState('PNG');
+  const [activeFieldKey, setActiveFieldKey] = useState('fullName');
+  const [sampleIdx, setSampleIdx] = useState(0);
+  const [sampleQrUrl, setSampleQrUrl] = useState('');
+  const [generating, setGenerating] = useState(false);
+  const [progress, setProgress] = useState(0);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(settings));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [settings]);
+
+  const samplePerson = roster[sampleIdx] || {
+    uniqueId: 'BM-001',
+    fullName: 'Sample Karyakar Name',
+    mandal: shivir?.mandals?.[0] || 'Bal Mandal',
+    zoneKshetra: 'Vaishali Nagar, Jaipur',
+    sevaRole: 'Sanchalak',
+    mobileNo: '9876543210',
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    QRCode.toDataURL(getQrPayload(samplePerson, shivir) || 'BM-001', {
+      width: 180,
+      margin: 1,
+      errorCorrectionLevel: 'M',
+    })
+      .then(setSampleQrUrl)
+      .catch(() => setSampleQrUrl(''));
+  }, [open, samplePerson, shivir]);
+
+  const sheet = SHEET_PRESETS[settings.sheetKey] || SHEET_PRESETS.A4;
+
+  // Calculate how many cards fit on the chosen sheet with margins & gaps
+  const grid = useMemo(() => {
+    const usableW = Math.max(10, sheet.w - settings.marginX * 2);
+    const usableH = Math.max(10, sheet.h - settings.marginY * 2);
+    const cols = Math.max(1, Math.floor((usableW + settings.gapX) / (settings.cardW + settings.gapX)));
+    const rows = Math.max(1, Math.floor((usableH + settings.gapY) / (settings.cardH + settings.gapY)));
+    const perPage = cols * rows;
+    const totalPages = Math.max(1, Math.ceil(roster.length / perPage));
+    return { cols, rows, perPage, totalPages };
+  }, [sheet, settings.marginX, settings.marginY, settings.gapX, settings.gapY, settings.cardW, settings.cardH, roster.length]);
+
+  const handleTemplateUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setTemplateDataUrl(String(reader.result || ''));
+      setTemplateFormat(file.type.includes('jpeg') || file.type.includes('jpg') ? 'JPEG' : 'PNG');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const updateField = (key, patch) => {
+    setSettings((prev) => ({
+      ...prev,
+      fields: {
+        ...prev.fields,
+        [key]: { ...prev.fields[key], ...patch },
+      },
+    }));
+  };
+
+  const handleGeneratePDF = async () => {
+    if (!roster.length) {
+      showToast({ type: 'info', message: 'Roster is empty.' });
+      return;
+    }
+    setGenerating(true);
+    setProgress(0);
+    try {
+      const doc = new jsPDF({
+        unit: 'mm',
+        format: [sheet.w, sheet.h],
+        orientation: sheet.w > sheet.h ? 'landscape' : 'portrait',
+        compress: false, // Zero PDF stream compression for maximum print sharpness
+      });
+
+      const { cols, perPage } = grid;
+      const { cardW, cardH, marginX, marginY, gapX, gapY, cropMarks, fields } = settings;
+
+      for (let i = 0; i < roster.length; i++) {
+        if (i % 20 === 0) {
+          setProgress(i + 1);
+          await new Promise((r) => setTimeout(r, 0)); // Keep UI responsive for 300-500+ cards
+        }
+        const idxOnPage = i % perPage;
+        if (i > 0 && idxOnPage === 0) doc.addPage([sheet.w, sheet.h]);
+
+        const col = idxOnPage % cols;
+        const row = Math.floor(idxOnPage / cols);
+        const x = marginX + col * (cardW + gapX);
+        const y = marginY + row * (cardH + gapY);
+
+        // 1. Blank Template Background (if uploaded) or clean white card
+        if (templateDataUrl) {
+          doc.addImage(templateDataUrl, templateFormat, x, y, cardW, cardH, undefined, 'NONE');
+        } else {
+          doc.setFillColor(255, 255, 255);
+          doc.rect(x, y, cardW, cardH, 'F');
+        }
+
+        // Optional crop marks / cut border
+        if (cropMarks) {
+          doc.setDrawColor(203, 213, 225);
+          doc.setLineWidth(0.2);
+          doc.rect(x, y, cardW, cardH);
+        }
+
+        const person = roster[i];
+
+        // 2. High-DPI QR Code (600px ~ 760 DPI at 20mm, uncompressed PNG)
+        if (fields.qr.enabled) {
+          const qrUrl = await QRCode.toDataURL(getQrPayload(person, shivir), {
+            width: 600,
+            margin: 1,
+            errorCorrectionLevel: 'M',
+          });
+          const qx = x + (fields.qr.x / 100) * cardW;
+          const qy = y + (fields.qr.y / 100) * cardH;
+          doc.addImage(qrUrl, 'PNG', qx, qy, fields.qr.sizeMm, fields.qr.sizeMm, undefined, 'NONE');
+        }
+
+        // 3. Text Fields with Auto-Shrink Fitting
+        const textKeys = ['uniqueId', 'fullName', 'mandal', 'zoneKshetra', 'sevaRole', 'mobileNo'];
+        for (const k of textKeys) {
+          const f = fields[k];
+          if (!f?.enabled) continue;
+          const val = person[k];
+          if (!val) continue;
+
+          const tx = x + (f.x / 100) * cardW;
+          const ty = y + (f.y / 100) * cardH;
+          doc.setTextColor(f.color || '#0f172a');
+          doc.setFont('helvetica', f.bold ? 'bold' : 'normal');
+          drawAutoFitText(doc, val, tx, ty, f.maxW || 40, f.fontSize || 9, 5.5, f.align || 'left');
+        }
+      }
+
+      doc.save(`Shivir_${shivir?.year || ''}_ID_Cards_${roster.length}.pdf`);
+      showToast({
+        type: 'success',
+        message: `Generated ${roster.length} ID cards across ${grid.totalPages} ${settings.sheetKey} sheet(s).`,
+      });
+    } catch (err) {
+      showToast({ type: 'error', message: `PDF generation failed: ${err?.message || err}` });
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const activeField = settings.fields[activeFieldKey];
+  const cardAspect = settings.cardW / settings.cardH;
+
+  return (
+    <Modal open={open} onClose={onClose} title="Bulk ID Card Print Studio (Client-Side · 0 Firebase Reads)" size="lg">
+      <div className="space-y-4">
+        {/* Step 1: Upload Template + Sheet Setup */}
+        <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-100 bg-slate-50/70 p-3 sm:grid-cols-2">
+          <div className="space-y-2">
+            <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              1. Blank ID Card Template (PNG / JPG)
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="secondary" onClick={() => tplInputRef.current?.click()}>
+                <Upload className="h-3.5 w-3.5" />
+                {templateDataUrl ? 'Change Template' : 'Upload Blank Card'}
+              </Button>
+              {templateDataUrl && (
+                <Button size="sm" variant="ghost" onClick={() => setTemplateDataUrl('')}>
+                  Clear
+                </Button>
+              )}
+              <input
+                ref={tplInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/jpg"
+                className="hidden"
+                onChange={handleTemplateUpload}
+              />
+            </div>
+            <p className="text-[11px] text-slate-400">
+              Upload your blank ID card background; fields &amp; QR will overlay onto every card.
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              2. Print Sheet &amp; Imposition Grid
+            </label>
+            <Select
+              value={settings.sheetKey}
+              onChange={(e) => setSettings((p) => ({ ...p, sheetKey: e.target.value }))}
+              className="text-xs"
+            >
+              {Object.entries(SHEET_PRESETS).map(([k, v]) => (
+                <option key={k} value={k}>{v.label}</option>
+              ))}
+            </Select>
+            <p className="text-[11px] font-medium text-emerald-700">
+              Fits {grid.cols} × {grid.rows} = <strong>{grid.perPage} cards/sheet</strong> ({grid.totalPages} pages for {roster.length} people)
+            </p>
+          </div>
+        </div>
+
+        {/* Card Size, Margins & Gaps */}
+        <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+          <div>
+            <label className="block text-[10px] font-medium text-slate-500">Card W (mm)</label>
+            <Input
+              type="number"
+              step="0.5"
+              value={settings.cardW}
+              onChange={(e) => setSettings((p) => ({ ...p, cardW: Number(e.target.value) || 50 }))}
+              className="text-xs"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-medium text-slate-500">Card H (mm)</label>
+            <Input
+              type="number"
+              step="0.5"
+              value={settings.cardH}
+              onChange={(e) => setSettings((p) => ({ ...p, cardH: Number(e.target.value) || 50 }))}
+              className="text-xs"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-medium text-slate-500">Margin X (mm)</label>
+            <Input
+              type="number"
+              step="0.5"
+              value={settings.marginX}
+              onChange={(e) => setSettings((p) => ({ ...p, marginX: Number(e.target.value) || 0 }))}
+              className="text-xs"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-medium text-slate-500">Margin Y (mm)</label>
+            <Input
+              type="number"
+              step="0.5"
+              value={settings.marginY}
+              onChange={(e) => setSettings((p) => ({ ...p, marginY: Number(e.target.value) || 0 }))}
+              className="text-xs"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-medium text-slate-500">Gap X (mm)</label>
+            <Input
+              type="number"
+              step="0.5"
+              value={settings.gapX}
+              onChange={(e) => setSettings((p) => ({ ...p, gapX: Number(e.target.value) || 0 }))}
+              className="text-xs"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-medium text-slate-500">Gap Y (mm)</label>
+            <Input
+              type="number"
+              step="0.5"
+              value={settings.gapY}
+              onChange={(e) => setSettings((p) => ({ ...p, gapY: Number(e.target.value) || 0 }))}
+              className="text-xs"
+            />
+          </div>
+        </div>
+
+        {/* Interactive Single Card Preview + Field Position Editor */}
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {/* Left: Live Card Preview */}
+          <div className="lg:col-span-7 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                <Eye className="h-3.5 w-3.5 text-orange-600" />
+                Single Card Preview
+              </span>
+              {roster.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setSampleIdx((i) => (i + 1) % roster.length)}
+                  className="text-[11px] font-medium text-orange-600 hover:underline"
+                >
+                  Next Person ({sampleIdx + 1}/{roster.length})
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center justify-center rounded-lg border border-slate-200 bg-slate-100 p-4">
+              <div
+                className="relative overflow-hidden rounded border border-slate-300 bg-white shadow-sm select-none"
+                style={{
+                  width: '100%',
+                  maxWidth: '340px',
+                  aspectRatio: `${cardAspect}`,
+                }}
+              >
+                {templateDataUrl ? (
+                  <img src={templateDataUrl} alt="Card Template" className="h-full w-full object-fill" />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-slate-200">
+                    <ImageIcon className="h-10 w-10" />
+                  </div>
+                )}
+
+                {/* QR Overlay */}
+                {settings.fields.qr.enabled && sampleQrUrl && (
+                  <img
+                    src={sampleQrUrl}
+                    alt="QR"
+                    onClick={() => setActiveFieldKey('qr')}
+                    className={`absolute cursor-pointer bg-white ${activeFieldKey === 'qr' ? 'ring-2 ring-orange-500' : ''}`}
+                    style={{
+                      left: `${settings.fields.qr.x}%`,
+                      top: `${settings.fields.qr.y}%`,
+                      width: `${(settings.fields.qr.sizeMm / settings.cardW) * 100}%`,
+                      aspectRatio: '1',
+                    }}
+                  />
+                )}
+
+                {/* Text Overlays */}
+                {['uniqueId', 'fullName', 'mandal', 'zoneKshetra', 'sevaRole', 'mobileNo'].map((k) => {
+                  const f = settings.fields[k];
+                  if (!f?.enabled) return null;
+                  const val = samplePerson[k] || '';
+                  return (
+                    <div
+                      key={k}
+                      onClick={() => setActiveFieldKey(k)}
+                      className={`absolute cursor-pointer truncate leading-none ${
+                        activeFieldKey === k ? 'rounded bg-orange-100/60 ring-1 ring-orange-500' : ''
+                      }`}
+                      style={{
+                        left: `${f.x}%`,
+                        top: `${f.y}%`,
+                        transform: f.align === 'center' ? 'translate(-50%, -80%)' : 'translate(0, -80%)',
+                        maxWidth: `${(f.maxW / settings.cardW) * 100}%`,
+                        fontSize: `${Math.max(7, f.fontSize * 1.1)}px`,
+                        fontWeight: f.bold ? 700 : 400,
+                        color: f.color,
+                      }}
+                    >
+                      {val}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+            <p className="text-[11px] text-slate-400">
+              Click any field on the card or select it on the right to adjust position. Long names/cities automatically shrink to fit Max Width.
+            </p>
+          </div>
+
+          {/* Right: Field Controls */}
+          <div className="lg:col-span-5 space-y-3 rounded-lg border border-slate-100 p-3">
+            <div className="flex items-center justify-between">
+              <Select
+                value={activeFieldKey}
+                onChange={(e) => setActiveFieldKey(e.target.value)}
+                className="text-xs font-semibold"
+              >
+                <option value="qr">QR Code (Unique ID)</option>
+                <option value="uniqueId">Unique ID Text</option>
+                <option value="fullName">Full Name (Auto-fit)</option>
+                <option value="mandal">Mandal (Auto-fit)</option>
+                <option value="zoneKshetra">City / Zone / Address (Auto-fit)</option>
+                <option value="sevaRole">Seva Role (Auto-fit)</option>
+                <option value="mobileNo">Mobile No (Auto-fit)</option>
+              </Select>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setSettings(DEFAULT_SETTINGS)}
+                title="Reset layout to defaults"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+
+            {activeField && (
+              <div className="space-y-2.5 text-xs">
+                <label className="flex items-center gap-2 font-medium text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={activeField.enabled}
+                    onChange={(e) => updateField(activeFieldKey, { enabled: e.target.checked })}
+                  />
+                  Show on ID Card
+                </label>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-[10px] text-slate-500">X Position (%)</label>
+                    <Input
+                      type="number"
+                      min="0"
+                      max="100"
+                      value={activeField.x}
+                      onChange={(e) => updateField(activeFieldKey, { x: Number(e.target.value) })}
+                      className="text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-slate-500">Y Position (%)</label>
+                    <Input
+                      type="number"
+                      min="0"
+                      max="100"
+                      value={activeField.y}
+                      onChange={(e) => updateField(activeFieldKey, { y: Number(e.target.value) })}
+                      className="text-xs"
+                    />
+                  </div>
+                </div>
+
+                {activeFieldKey === 'qr' ? (
+                  <div>
+                    <label className="text-[10px] text-slate-500">QR Size (mm, ≥18mm recommended)</label>
+                    <Input
+                      type="number"
+                      min="10"
+                      max="50"
+                      value={activeField.sizeMm}
+                      onChange={(e) => updateField('qr', { sizeMm: Number(e.target.value) || 18 })}
+                      className="text-xs"
+                    />
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-[10px] text-slate-500">Base Font (pt)</label>
+                        <Input
+                          type="number"
+                          step="0.5"
+                          min="5"
+                          max="24"
+                          value={activeField.fontSize}
+                          onChange={(e) => updateField(activeFieldKey, { fontSize: Number(e.target.value) || 9 })}
+                          className="text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-slate-500">Max Width (mm)</label>
+                        <Input
+                          type="number"
+                          min="10"
+                          max="120"
+                          value={activeField.maxW}
+                          onChange={(e) => updateField(activeFieldKey, { maxW: Number(e.target.value) || 40 })}
+                          className="text-xs"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <label className="flex items-center gap-1.5">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(activeField.bold)}
+                          onChange={(e) => updateField(activeFieldKey, { bold: e.target.checked })}
+                        />
+                        Bold
+                      </label>
+                      <input
+                        type="color"
+                        value={activeField.color || '#0f172a'}
+                        onChange={(e) => updateField(activeFieldKey, { color: e.target.value })}
+                        className="h-7 w-10 cursor-pointer rounded border border-slate-200"
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Footer Actions */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+          <label className="flex items-center gap-2 text-xs text-slate-600">
+            <input
+              type="checkbox"
+              checked={settings.cropMarks}
+              onChange={(e) => setSettings((p) => ({ ...p, cropMarks: e.target.checked }))}
+            />
+            Draw card cut/crop borders
+          </label>
+          <div className="flex gap-2">
+            <Button variant="secondary" onClick={onClose}>Close</Button>
+            <Button variant="accent" onClick={handleGeneratePDF} disabled={generating || !roster.length}>
+              <Printer className="h-4 w-4" />
+              {generating ? `Generating ${progress}/${roster.length}…` : `Generate ${roster.length} ID Cards PDF`}
+            </Button>
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}

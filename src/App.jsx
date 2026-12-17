@@ -66,6 +66,7 @@ const SantoSchedulePage = lazyRetry(() => import("./pages/SantoSchedulePage"));
 const MyContactsPage = lazyRetry(() => import("./pages/MyContactsPage"));
 const ProfilePage = lazyRetry(() => import("./pages/ProfilePage"));
 const BalMandalDashboard = lazyRetry(() => import("./pages/BalMandalDashboard"));
+const ShivirPage = lazyRetry(() => import("./pages/ShivirPage"));
 const StandardPromotionPage = lazyRetry(() => import("./pages/StandardPromotionPage"));
 const NotificationsPage = lazyRetry(() => import("./pages/NotificationsPage"));
 const NotFoundPage = lazyRetry(() => import("./pages/NotFoundPage"));
@@ -158,6 +159,7 @@ export default function App() {
                   <Route path="/santo-schedule" element={<RequireRoute navPath="/santo-schedule"><SantoSchedulePage /></RequireRoute>} />
                   <Route path="/my-contacts" element={<RequireRoute navPath="/my-contacts"><MyContactsPage /></RequireRoute>} />
                   <Route path="/events" element={<RequireRoute navPath="/events"><EventsPage /></RequireRoute>} />
+                  <Route path="/shivir" element={<RequireRoute navPath="/shivir"><ShivirPage /></RequireRoute>} />
                   <Route path="/bal-mandal" element={<RequireRoute navPath="/bal-mandal"><BalMandalDashboard /></RequireRoute>} />
                   <Route path="/bal-mandal/promotion" element={<RequireRoute check={canRunStandardPromotion}><StandardPromotionPage /></RequireRoute>} />
                   <Route path="/admin/dashboard" element={<RequireRoute navPath="/admin/dashboard"><AdminDashboardPage /></RequireRoute>} />

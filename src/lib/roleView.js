@@ -20,7 +20,7 @@
 import {
   Home, Users, CalendarDays, Bell, ListChecks, LayoutDashboard,
   ShieldCheck, UserCog, MapPin, Wrench, HeartHandshake, CalendarCheck,
-  PhoneCall, PhoneForwarded, GraduationCap, Inbox,
+  PhoneCall, PhoneForwarded, GraduationCap, Inbox, Presentation,
 } from 'lucide-react';
 import { classifyRole, ROLE_LABELS, ROLE_BADGE_CLASSES } from '../constants/roleTemplates';
 
@@ -194,6 +194,10 @@ const NAV = {
     to: '/bal-mandal', label: 'Bal Mandal', icon: GraduationCap,
     access: 'balMandal',
   },
+  shivir: {
+    to: '/shivir', label: 'Shivir', icon: Presentation,
+    anyOf: ['manage_events', 'manage_attendance', 'view_all_contacts', 'view_assigned_contacts', 'edit_contacts'],
+  },
 };
 
 // ── Per-role layouts ─────────────────────────────────────────────────────────
@@ -203,18 +207,18 @@ const NAV = {
 //            permission gate and appends a "Menu" button as the 5th slot.
 const LAYOUTS = {
   admin: {
-    main: ['contacts', 'households', 'events', 'balMandal', 'padhramani', 'reminders', 'myContacts', 'calling', 'notifications'],
+    main: ['contacts', 'households', 'events', 'shivir', 'balMandal', 'padhramani', 'reminders', 'myContacts', 'calling', 'notifications'],
     admin: ['dashboard', 'batches', 'volunteers', 'roles', 'areas', 'tools'],
     tabs: ['dashboard', 'contacts', 'households', 'batches'],
   },
   moderator: {
-    main: ['contacts', 'households', 'events', 'balMandal', 'padhramani', 'reminders', 'myContacts', 'calling', 'notifications'],
+    main: ['contacts', 'households', 'events', 'shivir', 'balMandal', 'padhramani', 'reminders', 'myContacts', 'calling', 'notifications'],
     admin: ['dashboard', 'batches', 'volunteers', 'areas', 'tools'],
     tabs: ['contacts', 'dashboard', 'batches', 'events'],
   },
   volunteer: {
     // A volunteer's job is the calling queue — it leads, and it is the landing page.
-    main: ['calling', 'myContacts', 'households', 'events', 'balMandal', 'reminders', 'contacts', 'notifications'],
+    main: ['calling', 'myContacts', 'households', 'events', 'shivir', 'balMandal', 'reminders', 'contacts', 'notifications'],
     // 'areas' shows only if the role was granted manage_areas_mandals (allowed()
     // gates it); a plain volunteer sees no Admin section at all.
     admin: ['areas'],
@@ -230,9 +234,9 @@ const LAYOUTS = {
   // view_all_contacts (needed to see the full roster) would otherwise reveal them.
   // RequireRoute reads this same list, so those URLs are refused too, not just hidden.
   attendance: {
-    main: ['events', 'notifications'],
+    main: ['events', 'shivir', 'notifications'],
     admin: [],
-    tabs: ['events'],
+    tabs: ['events', 'shivir'],
   },
   none: {
     main: ['households', 'notifications'],

@@ -1,0 +1,443 @@
+// src/pages/ShivirPage.jsx
+// Dedicated Shivir (Seminar) Management, QR Gate Attendance & Live Analytics module.
+// Supports all Mandals (single-Mandal or 2+ Mixed Mandal Shivirs), multi-year events,
+// multi-day sessions with custom timings, Excel Unique_ID roster import, offline-first
+// gate scanning with auto-sync, and per-session + combined Excel/PDF exports.
+
+import { useState, useEffect, useMemo, useCallback } from 'react';
+import {
+  Plus, Edit2, LayoutDashboard, QrCode, Users, Clock,
+  FileBarChart2, Wifi, WifiOff, RefreshCw, Sparkles, MapPin, Calendar, ListOrdered, BookOpen,
+} from 'lucide-react';
+import { useAuth } from '../hooks/usePermissions';
+import { Card } from '../components/ui/Card';
+import { Button } from '../components/ui/Button';
+import { Badge } from '../components/ui/Badge';
+import { Select } from '../components/ui/Input';
+import ShivirModal from '../components/shivir/ShivirModal';
+import ShivirDashboardTab from '../components/shivir/ShivirDashboardTab';
+import ShivirScannerTab from '../components/shivir/ShivirScannerTab';
+import ShivirRosterTab from '../components/shivir/ShivirRosterTab';
+import ShivirSessionsTab from '../components/shivir/ShivirSessionsTab';
+import ShivirAgendaTab from '../components/shivir/ShivirAgendaTab';
+import ShivirReportsTab from '../components/shivir/ShivirReportsTab';
+import ShivirGuideTestTab from '../components/shivir/ShivirGuideTestTab';
+import {
+  subscribeShivirs,
+  createShivir,
+  updateShivir,
+  subscribeShivirSessions,
+  subscribeShivirRoster,
+  subscribeShivirAttendance,
+  subscribeShivirAgenda,
+  syncOfflineShivirQueue,
+} from '../services/shivirService';
+import {
+  loadShivirCache,
+  saveShivirCache,
+  loadOfflineQueue,
+} from '../lib/shivirOffline';
+import { useToast } from '../contexts/ToastContext';
+import { cn } from '../lib/cn';
+
+const TABS = [
+  { key: 'dashboard', label: 'Dashboard & Stats', icon: LayoutDashboard },
+  { key: 'scanner', label: 'Gate Scanner', icon: QrCode },
+  { key: 'roster', label: 'Roster & ID Cards', icon: Users },
+  { key: 'sessions', label: 'Sessions & Timings', icon: Clock },
+  { key: 'agenda', label: 'Agenda & Cue Sheet', icon: ListOrdered },
+  { key: 'reports', label: 'Reports & Export', icon: FileBarChart2 },
+  { key: 'guide', label: 'Guide & Test', icon: BookOpen },
+];
+
+export default function ShivirPage() {
+  const { permissions, volunteer } = useAuth();
+  const { showToast } = useToast();
+
+  const canManage = useMemo(
+    () =>
+      ['manage_events', 'manage_users', 'import_data'].some((p) =>
+        permissions?.includes(p)
+      ),
+    [permissions]
+  );
+
+  const canScan = useMemo(
+    () =>
+      ['manage_attendance', 'edit_contacts', 'manage_events', 'import_data', 'manage_users'].some(
+        (p) => permissions?.includes(p)
+      ),
+    [permissions]
+  );
+
+  const [shivirs, setShivirs] = useState([]);
+  const [selectedShivirId, setSelectedShivirId] = useState(() => localStorage.getItem('mds_active_shivir_id') || '');
+  const [activeTab, setActiveTab] = useState(() => (canScan && !canManage ? 'scanner' : 'dashboard'));
+
+  const [sessions, setSessions] = useState([]);
+  const [roster, setRoster] = useState([]);
+  const [attendance, setAttendance] = useState([]);
+  const [agenda, setAgenda] = useState([]);
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingShivir, setEditingShivir] = useState(null);
+
+  // Network & Offline Sync State
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const [offlineQueue, setOfflineQueue] = useState(() => loadOfflineQueue());
+  const [syncing, setSyncing] = useState(false);
+
+  const refreshQueue = useCallback(() => {
+    setOfflineQueue(loadOfflineQueue());
+  }, []);
+
+  const handleSyncNow = useCallback(async () => {
+    setSyncing(true);
+    try {
+      const res = await syncOfflineShivirQueue();
+      refreshQueue();
+      if (res.synced > 0) {
+        showToast({ type: 'success', message: `Synced ${res.synced} offline attendance scan(s).` });
+      }
+    } catch (err) {
+      showToast({ type: 'error', message: `Sync failed: ${err?.message || err}` });
+    } finally {
+      setSyncing(false);
+    }
+  }, [refreshQueue, showToast]);
+
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      handleSyncNow();
+    };
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [handleSyncNow]);
+
+  // Poll local queue length on storage changes / scans
+  useEffect(() => {
+    const id = setInterval(refreshQueue, 2000);
+    return () => clearInterval(id);
+  }, [refreshQueue]);
+
+  // Subscribe to Shivirs list
+  useEffect(() => {
+    const unsub = subscribeShivirs(
+      (rows) => {
+        setShivirs(rows);
+        if (rows.length > 0) {
+          setSelectedShivirId((prev) => {
+            if (prev && rows.some((r) => r.id === prev)) return prev;
+            const active = rows.find((r) => r.status === 'active') || rows[0];
+            return active.id;
+          });
+        }
+      },
+      (err) => {
+        console.warn('[ShivirPage] subscribeShivirs error:', err?.message || err);
+      }
+    );
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    if (selectedShivirId) localStorage.setItem('mds_active_shivir_id', selectedShivirId);
+  }, [selectedShivirId]);
+
+  // Load cached data immediately when switching Shivirs (for instant offline resilience)
+  useEffect(() => {
+    if (!selectedShivirId) return;
+    const cached = loadShivirCache(selectedShivirId);
+    if (cached.sessions.length) setSessions(cached.sessions);
+    if (cached.roster.length) setRoster(cached.roster);
+    if (cached.attendance.length) setAttendance(cached.attendance);
+  }, [selectedShivirId]);
+
+  // Live Firestore subscriptions for selected Shivir
+  useEffect(() => {
+    if (!selectedShivirId) {
+      setSessions([]);
+      setRoster([]);
+      setAttendance([]);
+      setAgenda([]);
+      return;
+    }
+    const u1 = subscribeShivirSessions(selectedShivirId, (rows) => {
+      setSessions(rows);
+      saveShivirCache(selectedShivirId, { sessions: rows });
+    });
+    const u2 = subscribeShivirRoster(selectedShivirId, (rows) => {
+      setRoster(rows);
+      saveShivirCache(selectedShivirId, { roster: rows });
+    });
+    const u3 = subscribeShivirAttendance(selectedShivirId, (rows) => {
+      setAttendance(rows);
+      saveShivirCache(selectedShivirId, { attendance: rows });
+    });
+    const u4 = subscribeShivirAgenda(selectedShivirId, (rows) => {
+      setAgenda(rows);
+    });
+    return () => {
+      u1();
+      u2();
+      u3();
+      u4();
+    };
+  }, [selectedShivirId]);
+
+  const selectedShivir = useMemo(
+    () => shivirs.find((s) => s.id === selectedShivirId) || null,
+    [shivirs, selectedShivirId]
+  );
+
+  // Merge Firestore attendance + local offline queue for the selected Shivir
+  const shivirOfflineScans = useMemo(
+    () => offlineQueue.filter((q) => q.shivirId === selectedShivirId),
+    [offlineQueue, selectedShivirId]
+  );
+
+  const mergedAttendance = useMemo(() => {
+    if (!shivirOfflineScans.length) return attendance;
+    const keys = new Set(attendance.map((a) => `${a.sessionId}__${String(a.uniqueId).toUpperCase()}`));
+    const extras = shivirOfflineScans.filter(
+      (q) => !keys.has(`${q.sessionId}__${String(q.uniqueId).toUpperCase()}`)
+    );
+    return [...attendance, ...extras];
+  }, [attendance, shivirOfflineScans]);
+
+  const handleSaveShivir = async (data) => {
+    if (editingShivir) {
+      await updateShivir(editingShivir.id, data);
+      showToast({ type: 'success', message: 'Shivir updated.' });
+    } else {
+      const id = await createShivir(data, volunteer);
+      setSelectedShivirId(id);
+      showToast({ type: 'success', message: `${data.title} (${data.year}) created!` });
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <h1 className="text-xl font-bold tracking-tight text-slate-900">Shivir (Seminar)</h1>
+            <Badge tone={isOnline ? 'green' : 'yellow'}>
+              {isOnline ? (
+                <span className="flex items-center gap-1"><Wifi className="h-3 w-3" /> Online</span>
+              ) : (
+                <span className="flex items-center gap-1"><WifiOff className="h-3 w-3" /> Offline Mode</span>
+              )}
+            </Badge>
+            {shivirOfflineScans.length > 0 && isOnline && (
+              <Button size="sm" variant="secondary" onClick={handleSyncNow} disabled={syncing}>
+                <RefreshCw className={cn('h-3 w-3', syncing && 'animate-spin')} />
+                Sync {shivirOfflineScans.length} Pending
+              </Button>
+            )}
+          </div>
+          <p className="mt-0.5 text-xs text-slate-500">
+            All-Mandal annual seminar attendance, QR gate scanning, offline resilience &amp; live analytics.
+          </p>
+        </div>
+
+        {canManage && (
+          <Button
+            variant="accent"
+            size="sm"
+            onClick={() => {
+              setEditingShivir(null);
+              setModalOpen(true);
+            }}
+          >
+            <Plus className="h-4 w-4" /> New Shivir
+          </Button>
+        )}
+      </div>
+
+      {/* Shivir Selector Bar */}
+      {shivirs.length === 0 ? (
+        <Card className="p-10 text-center">
+          <Sparkles className="mx-auto h-10 w-10 text-orange-400" />
+          <h2 className="mt-3 text-base font-semibold text-slate-900">No Shivir Created Yet</h2>
+          <p className="mx-auto mt-1 max-w-md text-xs text-slate-500">
+            Create your first Single-Mandal or Mixed Multi-Mandal Shivir to import the Excel roster, configure sessions, and start QR gate scanning.
+          </p>
+          {canManage && (
+            <Button
+              variant="accent"
+              className="mt-4"
+              onClick={() => {
+                setEditingShivir(null);
+                setModalOpen(true);
+              }}
+            >
+              <Plus className="h-4 w-4" /> Create First Shivir
+            </Button>
+          )}
+        </Card>
+      ) : (
+        <>
+          <Card className="p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[260px]">
+                <div className="w-full sm:w-80">
+                  <Select
+                    value={selectedShivirId}
+                    onChange={(e) => setSelectedShivirId(e.target.value)}
+                  >
+                    {shivirs.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.year} · {s.title} ({s.mandals?.length > 1 ? `Mixed: ${s.mandals.length}` : s.mandals?.[0] || 'Shivir'})
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+
+                {selectedShivir && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                    <Badge tone={selectedShivir.mandals?.length > 1 ? 'purple' : 'orange'}>
+                      {selectedShivir.mandals?.length > 1 ? 'Mixed Mandal' : 'Single Mandal'}
+                    </Badge>
+                    {(selectedShivir.mandals || []).map((m) => (
+                      <Badge key={m} tone="slate">{m}</Badge>
+                    ))}
+                    {selectedShivir.venue && (
+                      <span className="ml-1 inline-flex items-center gap-1">
+                        <MapPin className="h-3 w-3" /> {selectedShivir.venue}
+                      </span>
+                    )}
+                    {selectedShivir.startDate && (
+                      <span className="ml-1 inline-flex items-center gap-1">
+                        <Calendar className="h-3 w-3" /> {selectedShivir.startDate}
+                        {selectedShivir.endDate ? ` – ${selectedShivir.endDate}` : ''}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {canManage && selectedShivir && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setEditingShivir(selectedShivir);
+                    setModalOpen(true);
+                  }}
+                >
+                  <Edit2 className="h-3.5 w-3.5" /> Edit Shivir
+                </Button>
+              )}
+            </div>
+          </Card>
+
+          {/* Sub-Tab Navigation */}
+          <div className="flex gap-1 overflow-x-auto border-b border-slate-200 pb-px">
+            {TABS.map((t) => {
+              if (t.key === 'scanner' && !canScan) return null;
+              const Icon = t.icon;
+              const active = activeTab === t.key;
+              return (
+                <button
+                  key={t.key}
+                  onClick={() => setActiveTab(t.key)}
+                  className={cn(
+                    'flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3.5 py-2.5 text-xs font-semibold transition-colors',
+                    active
+                      ? 'border-orange-600 text-orange-600'
+                      : 'border-transparent text-slate-500 hover:text-slate-800'
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {t.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Active Sub-Tab Content */}
+          {selectedShivir && (
+            <div>
+              {activeTab === 'dashboard' && (
+                <ShivirDashboardTab
+                  shivir={selectedShivir}
+                  shivirs={shivirs}
+                  sessions={sessions}
+                  roster={roster}
+                  mergedAttendance={mergedAttendance}
+                />
+              )}
+              {activeTab === 'scanner' && (
+                <ShivirScannerTab
+                  shivir={selectedShivir}
+                  sessions={sessions}
+                  roster={roster}
+                  mergedAttendance={mergedAttendance}
+                  volunteer={volunteer}
+                  isOnline={isOnline}
+                  pendingOfflineCount={shivirOfflineScans.length}
+                  onSyncNow={handleSyncNow}
+                  syncing={syncing}
+                />
+              )}
+              {activeTab === 'roster' && (
+                <ShivirRosterTab
+                  shivir={selectedShivir}
+                  roster={roster}
+                  volunteer={volunteer}
+                  canManage={canManage}
+                />
+              )}
+              {activeTab === 'sessions' && (
+                <ShivirSessionsTab
+                  shivir={selectedShivir}
+                  sessions={sessions}
+                  canManage={canManage}
+                />
+              )}
+              {activeTab === 'agenda' && (
+                <ShivirAgendaTab
+                  shivir={selectedShivir}
+                  sessions={sessions}
+                  agenda={agenda}
+                  canManage={canManage}
+                />
+              )}
+              {activeTab === 'reports' && (
+                <ShivirReportsTab
+                  shivir={selectedShivir}
+                  sessions={sessions}
+                  roster={roster}
+                  mergedAttendance={mergedAttendance}
+                />
+              )}
+              {activeTab === 'guide' && (
+                <ShivirGuideTestTab
+                  shivir={selectedShivir}
+                  sessions={sessions}
+                  roster={roster}
+                  canManage={canManage}
+                />
+              )}
+            </div>
+          )}
+        </>
+      )}
+
+      <ShivirModal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        initial={editingShivir}
+        onSave={handleSaveShivir}
+      />
+    </div>
+  );
+}

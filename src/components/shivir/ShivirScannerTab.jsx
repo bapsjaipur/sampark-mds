@@ -1,0 +1,522 @@
+// src/components/shivir/ShivirScannerTab.jsx
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { Html5Qrcode } from 'html5-qrcode';
+import {
+  QrCode, Camera, CameraOff, Keyboard, CheckCircle2,
+  AlertTriangle, XCircle, Search, WifiOff, RefreshCw, ShieldCheck,
+} from 'lucide-react';
+import { Card } from '../ui/Card';
+import { Button } from '../ui/Button';
+import { Badge } from '../ui/Badge';
+import { Input, Select } from '../ui/Input';
+import { markShivirAttendance } from '../../services/shivirService';
+import {
+  playSuccessBeep,
+  playDuplicateBeep,
+  playErrorBuzz,
+} from '../../lib/shivirOffline';
+import { cn } from '../../lib/cn';
+
+const SCANNER_REGION_ID = 'shivir-qr-reader-region';
+
+export default function ShivirScannerTab({
+  shivir,
+  sessions,
+  roster,
+  mergedAttendance,
+  volunteer,
+  isOnline,
+  pendingOfflineCount,
+  onSyncNow,
+  syncing,
+}) {
+  // Sticky Session & Gate Name
+  const activeSessionDefault = useMemo(() => {
+    const active = sessions.find((s) => s.isActive);
+    return active?.id || sessions[0]?.id || '';
+  }, [sessions]);
+
+  const [selectedSessionId, setSelectedSessionId] = useState(activeSessionDefault);
+  const [gateName, setGateName] = useState(() => localStorage.getItem('mds_shivir_gate_name') || 'Gate A - Main Hall');
+
+  useEffect(() => {
+    if (!selectedSessionId && activeSessionDefault) {
+      setSelectedSessionId(activeSessionDefault);
+    }
+  }, [activeSessionDefault, selectedSessionId]);
+
+  useEffect(() => {
+    localStorage.setItem('mds_shivir_gate_name', gateName);
+  }, [gateName]);
+
+  // Camera Scanner State
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraError, setCameraError] = useState('');
+  const qrInstanceRef = useRef(null);
+  const lastScanRef = useRef({ code: '', time: 0 });
+
+  // Manual / USB 2D Scanner Input
+  const [manualId, setManualId] = useState('');
+  const manualInputRef = useRef(null);
+
+  // Help Desk Lookup
+  const [lookupQuery, setLookupQuery] = useState('');
+
+  // 3-State Feedback Banner: { state: 'success' | 'duplicate' | 'error', title, subtitle, meta, time }
+  const [feedback, setFeedback] = useState(null);
+  const [recentScans, setRecentScans] = useState([]);
+
+  // Fast O(1) lookup maps (by Original Unique_ID and by Pre-Printed activeCardCode)
+  const { rosterMap, cardCodeMap } = useMemo(() => {
+    const rMap = new Map();
+    const cMap = new Map();
+    for (const r of roster) {
+      rMap.set(String(r.uniqueId || r.id).trim().toUpperCase(), r);
+      if (r.activeCardCode) {
+        cMap.set(String(r.activeCardCode).trim().toUpperCase(), r);
+      }
+    }
+    return { rosterMap: rMap, cardCodeMap: cMap };
+  }, [roster]);
+
+  const sessionAttendanceMap = useMemo(() => {
+    const map = new Map();
+    for (const a of mergedAttendance) {
+      if (a.sessionId === selectedSessionId) {
+        map.set(String(a.uniqueId || '').trim().toUpperCase(), a);
+      }
+    }
+    return map;
+  }, [mergedAttendance, selectedSessionId]);
+
+  const processScan = useCallback(
+    async (rawCode, entryMethod = 'QR') => {
+      const cleaned = String(rawCode || '').trim().toUpperCase();
+      if (!cleaned) return;
+
+      if (!selectedSessionId) {
+        playErrorBuzz();
+        setFeedback({
+          state: 'error',
+          title: 'No Session Selected',
+          subtitle: 'Select an active session at the top before scanning.',
+          time: new Date().toLocaleTimeString(),
+        });
+        return;
+      }
+
+      // Special TEST-001 verification badge (Phase 5.2 SOP)
+      if (cleaned === 'TEST-001') {
+        playSuccessBeep();
+        setFeedback({
+          state: 'success',
+          title: 'TEST-001 · Gate Scanner Verified',
+          subtitle: `Session ${selectedSessionId} · ${gateName} is logging correctly.`,
+          meta: 'Test Badge (not saved to attendance)',
+          time: new Date().toLocaleTimeString(),
+        });
+        return;
+      }
+
+      // 1. Resolve either pre-printed activeCardCode (e.g. QR-0001) or Unique_ID[#TOKEN]
+      let person = cardCodeMap.get(cleaned);
+      let matchedViaCard = Boolean(person);
+      let scannedToken = '';
+      let lookupId = cleaned;
+
+      if (!person) {
+        const hashIdx = cleaned.indexOf('#');
+        if (hashIdx !== -1) {
+          lookupId = cleaned.slice(0, hashIdx).trim();
+          scannedToken = cleaned.slice(hashIdx + 1).trim();
+        }
+        person = rosterMap.get(lookupId);
+      }
+
+      if (!person) {
+        playErrorBuzz();
+        setFeedback({
+          state: 'error',
+          title: `Invalid / Unassigned ID: ${cleaned}`,
+          subtitle: 'Not found in Master Roster or not activated. Direct to Help Desk.',
+          time: new Date().toLocaleTimeString(),
+        });
+        return;
+      }
+
+      // 1b. Optional Secret QR Token check (blocks third-party forged QRs when enabled)
+      if (
+        entryMethod === 'QR' &&
+        !matchedViaCard &&
+        shivir?.requireQrToken &&
+        person.qrToken &&
+        scannedToken !== String(person.qrToken).trim().toUpperCase()
+      ) {
+        playErrorBuzz();
+        setFeedback({
+          state: 'error',
+          title: `Unverified QR for ${lookupId}`,
+          subtitle: 'Secret QR Token missing or invalid (possible third-party QR). Verify at Help Desk.',
+          time: new Date().toLocaleTimeString(),
+        });
+        return;
+      }
+
+      const uid = String(person.uniqueId || person.id).trim().toUpperCase();
+
+      // 2. Duplicate Check for the Selected Session
+      const existing = sessionAttendanceMap.get(uid);
+      if (existing) {
+        playDuplicateBeep();
+        const ts = existing.clientTimestamp
+          ? new Date(existing.clientTimestamp).toLocaleTimeString()
+          : 'Earlier';
+        setFeedback({
+          state: 'duplicate',
+          title: `Already Scanned: ${person.fullName}`,
+          subtitle: `${uid} · ${person.mandal || '—'}${person.sevaRole ? ` · ${person.sevaRole}` : ''}`,
+          meta: `First scanned at ${ts} (${existing.gateName || 'Gate'})`,
+          time: new Date().toLocaleTimeString(),
+        });
+        return;
+      }
+
+      // 3. Valid Entry → Log Attendance (Online or Offline Queue)
+      playSuccessBeep();
+      const result = await markShivirAttendance({
+        shivirId: shivir.id,
+        sessionId: selectedSessionId,
+        uniqueId: uid,
+        gateName,
+        entryMethod,
+        scannedBy: volunteer?.name || 'Gate Volunteer',
+      });
+
+      setFeedback({
+        state: 'success',
+        title: `Valid Entry: ${person.fullName}`,
+        subtitle: `${uid} · ${person.mandal || '—'}${person.sevaRole ? ` · ${person.sevaRole}` : ''}`,
+        meta:
+          result.status === 'queued_offline'
+            ? 'Saved Locally (Offline Queue — will auto-sync)'
+            : `Logged to ${selectedSessionId} · ${gateName}`,
+        time: new Date().toLocaleTimeString(),
+      });
+
+      setRecentScans((prev) => [
+        {
+          uniqueId: uid,
+          fullName: person.fullName,
+          mandal: person.mandal,
+          entryMethod,
+          offline: result.status === 'queued_offline',
+          time: new Date().toLocaleTimeString(),
+        },
+        ...prev.slice(0, 14),
+      ]);
+    },
+    [selectedSessionId, gateName, rosterMap, cardCodeMap, sessionAttendanceMap, shivir.id, shivir?.requireQrToken, volunteer]
+  );
+
+  // Camera lifecycle
+  const stopCamera = useCallback(async () => {
+    const inst = qrInstanceRef.current;
+    qrInstanceRef.current = null;
+    if (inst) {
+      try {
+        if (inst.isScanning) await inst.stop();
+        inst.clear();
+      } catch {
+        // ignore cleanup errors
+      }
+    }
+    setCameraActive(false);
+  }, []);
+
+  const startCamera = async () => {
+    setCameraError('');
+    try {
+      const inst = new Html5Qrcode(SCANNER_REGION_ID);
+      qrInstanceRef.current = inst;
+      await inst.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 220, height: 220 } },
+        (decodedText) => {
+          const now = Date.now();
+          const code = String(decodedText || '').trim().toUpperCase();
+          if (lastScanRef.current.code === code && now - lastScanRef.current.time < 2500) {
+            return; // debounce continuous camera frame hits
+          }
+          lastScanRef.current = { code, time: now };
+          processScan(code, 'QR');
+        },
+        () => {}
+      );
+      setCameraActive(true);
+    } catch (err) {
+      setCameraError(err?.message || 'Camera access denied or unavailable on this device.');
+      setCameraActive(false);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      stopCamera();
+    };
+  }, [stopCamera]);
+
+  const handleManualSubmit = (e) => {
+    e.preventDefault();
+    if (!manualId.trim()) return;
+    processScan(manualId, 'Manual');
+    setManualId('');
+    manualInputRef.current?.focus();
+  };
+
+  const lookupResults = useMemo(() => {
+    const q = lookupQuery.trim().toLowerCase();
+    if (!q) return [];
+    return roster
+      .filter(
+        (r) =>
+          String(r.fullName || '').toLowerCase().includes(q) ||
+          String(r.mobileNo || '').toLowerCase().includes(q) ||
+          String(r.uniqueId || '').toLowerCase().includes(q)
+      )
+      .slice(0, 8);
+  }, [roster, lookupQuery]);
+
+  const currentSession = sessions.find((s) => s.id === selectedSessionId);
+
+  return (
+    <div className="space-y-4">
+      {/* Sticky Session & Gate Selector */}
+      <Card className="p-4">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          <div>
+            <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              Active Session (Locked)
+            </label>
+            <Select
+              value={selectedSessionId}
+              onChange={(e) => setSelectedSessionId(e.target.value)}
+            >
+              {sessions.length === 0 ? (
+                <option value="">No sessions configured</option>
+              ) : (
+                sessions.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.sessionId} · {s.eventDay} — {s.sessionName} ({s.startTime || '—'})
+                    {s.isActive ? ' ★' : ''}
+                  </option>
+                ))
+              )}
+            </Select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              Gate / Station Name
+            </label>
+            <Input
+              value={gateName}
+              onChange={(e) => setGateName(e.target.value)}
+              placeholder="e.g. Gate A - Main Hall"
+            />
+          </div>
+
+          <div className="flex items-end justify-between gap-2">
+            <div className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs">
+              <p className="text-[10px] font-semibold uppercase text-slate-400">Session Headcount</p>
+              <p className="text-base font-bold text-slate-900">
+                {sessionAttendanceMap.size}{' '}
+                <span className="text-xs font-normal text-slate-500">/ {roster.length}</span>
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => processScan('TEST-001', 'Manual')}
+              title="Run TEST-001 verification scan"
+            >
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+              Test Scan
+            </Button>
+          </div>
+        </div>
+
+        {!isOnline && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            <span className="flex items-center gap-1.5 font-medium">
+              <WifiOff className="h-4 w-4" />
+              Offline Mode Active — Roster ({roster.length}) is cached locally. Scans are saved on-device and auto-sync when Wi-Fi returns.
+            </span>
+          </div>
+        )}
+
+        {isOnline && pendingOfflineCount > 0 && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-800">
+            <span className="font-medium">
+              {pendingOfflineCount} offline scan{pendingOfflineCount > 1 ? 's' : ''} waiting to sync.
+            </span>
+            <Button size="sm" variant="primary" onClick={onSyncNow} disabled={syncing}>
+              <RefreshCw className={cn('h-3.5 w-3.5', syncing && 'animate-spin')} />
+              {syncing ? 'Syncing…' : 'Sync Now'}
+            </Button>
+          </div>
+        )}
+      </Card>
+
+      {/* Instant 3-State Feedback Banner */}
+      {feedback && (
+        <div
+          className={cn(
+            'flex items-start gap-3 rounded-xl border-2 p-4 transition-all',
+            feedback.state === 'success' && 'border-emerald-500 bg-emerald-50 text-emerald-950',
+            feedback.state === 'duplicate' && 'border-amber-500 bg-amber-50 text-amber-950',
+            feedback.state === 'error' && 'border-rose-500 bg-rose-50 text-rose-950'
+          )}
+        >
+          {feedback.state === 'success' && <CheckCircle2 className="mt-0.5 h-7 w-7 shrink-0 text-emerald-600" />}
+          {feedback.state === 'duplicate' && <AlertTriangle className="mt-0.5 h-7 w-7 shrink-0 text-amber-600" />}
+          {feedback.state === 'error' && <XCircle className="mt-0.5 h-7 w-7 shrink-0 text-rose-600" />}
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-base font-bold">{feedback.title}</p>
+              <span className="text-xs font-medium opacity-75">{feedback.time}</span>
+            </div>
+            <p className="mt-0.5 text-sm font-medium opacity-90">{feedback.subtitle}</p>
+            {feedback.meta && <p className="mt-1 text-xs opacity-75">{feedback.meta}</p>}
+          </div>
+        </div>
+      )}
+
+      {/* Main Scanner + Manual Entry Grid */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {/* Left: Camera QR Scanner + Manual/USB Input */}
+        <Card className="p-4 space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <QrCode className="h-4 w-4 text-orange-600" />
+              <h4 className="text-sm font-semibold text-slate-900">Camera QR Scanner</h4>
+            </div>
+            {cameraActive ? (
+              <Button size="sm" variant="danger" onClick={stopCamera}>
+                <CameraOff className="h-3.5 w-3.5" /> Stop Camera
+              </Button>
+            ) : (
+              <Button size="sm" variant="accent" onClick={startCamera}>
+                <Camera className="h-3.5 w-3.5" /> Start Camera
+              </Button>
+            )}
+          </div>
+
+          <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-950">
+            <div id={SCANNER_REGION_ID} className="min-h-[240px] w-full" />
+            {!cameraActive && (
+              <div className="flex flex-col items-center justify-center py-8 text-center text-slate-400">
+                <Camera className="h-8 w-8 opacity-50" />
+                <p className="mt-2 text-xs">
+                  Click &ldquo;Start Camera&rdquo; for continuous auto-scan, or use USB 2D scanner / manual ID below.
+                </p>
+              </div>
+            )}
+          </div>
+          {cameraError && <p className="text-xs text-rose-600">{cameraError}</p>}
+
+          {/* Manual / USB 2D Barcode Scanner Input */}
+          <form onSubmit={handleManualSubmit} className="border-t border-slate-100 pt-3">
+            <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+              <Keyboard className="h-3.5 w-3.5 text-slate-400" />
+              USB 2D Scanner / Manual Unique ID Entry
+            </label>
+            <div className="flex gap-2">
+              <Input
+                ref={manualInputRef}
+                value={manualId}
+                onChange={(e) => setManualId(e.target.value)}
+                placeholder="Scan or type Unique ID (e.g. BM-001) & press Enter"
+                className="font-mono uppercase"
+                autoComplete="off"
+              />
+              <Button type="submit" variant="primary">
+                Mark
+              </Button>
+            </div>
+          </form>
+        </Card>
+
+        {/* Right: Help Desk Lookup & Recent Scans */}
+        <div className="space-y-4">
+          <Card className="p-4">
+            <h4 className="text-sm font-semibold text-slate-900">Help Desk Lookup (Forgot Badge)</h4>
+            <p className="text-xs text-slate-500">
+              Search by Name or Mobile to mark attendance manually for {currentSession?.sessionId || 'active session'}.
+            </p>
+            <div className="relative mt-2.5">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <Input
+                value={lookupQuery}
+                onChange={(e) => setLookupQuery(e.target.value)}
+                placeholder="Type name, mobile, or ID…"
+                className="pl-9"
+              />
+            </div>
+
+            {lookupResults.length > 0 && (
+              <div className="mt-2 divide-y divide-slate-100 rounded-lg border border-slate-100">
+                {lookupResults.map((r) => {
+                  const already = sessionAttendanceMap.has(String(r.uniqueId).toUpperCase());
+                  return (
+                    <div key={r.id} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-slate-900">
+                          <span className="font-mono text-orange-600">{r.uniqueId}</span> · {r.fullName}
+                        </p>
+                        <p className="truncate text-slate-500">
+                          {[r.mandal, r.zoneKshetra, r.mobileNo].filter(Boolean).join(' · ')}
+                        </p>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant={already ? 'secondary' : 'accent'}
+                        onClick={() => processScan(r.uniqueId, 'Manual')}
+                      >
+                        {already ? 'Scanned' : 'Mark Present'}
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
+
+          <Card className="p-4">
+            <h4 className="text-sm font-semibold text-slate-900">Recent Gate Scans (This Device)</h4>
+            {recentScans.length === 0 ? (
+              <p className="mt-3 text-center text-xs text-slate-400 py-4">
+                No scans recorded on this device yet.
+              </p>
+            ) : (
+              <div className="mt-2 divide-y divide-slate-100 max-h-60 overflow-y-auto">
+                {recentScans.map((s, idx) => (
+                  <div key={`${s.uniqueId}-${idx}`} className="flex items-center justify-between py-2 text-xs">
+                    <div>
+                      <span className="font-mono font-semibold text-slate-900">{s.uniqueId}</span>{' '}
+                      <span className="text-slate-700">{s.fullName}</span>
+                      {s.mandal && <Badge tone="orange" className="ml-1.5">{s.mandal}</Badge>}
+                    </div>
+                    <div className="flex items-center gap-1.5 text-slate-400">
+                      {s.offline && <Badge tone="yellow">Offline</Badge>}
+                      <span>{s.time}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}

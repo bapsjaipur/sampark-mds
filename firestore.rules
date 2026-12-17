@@ -1032,5 +1032,40 @@ service cloud.firestore {
     match /googleOAuthStates/{nonce} {
       allow read, write: if false;
     }
+
+    // ---------------------------------------------------------------------
+    // shivirs/{shivirId} + subcollections (sessions, roster, attendance):
+    // Dedicated annual Seminar (Shivir) module supporting all Mandals
+    // (single or mixed), multi-day sessions, Excel Unique_ID rosters, and
+    // offline-first gate attendance scanning.
+    // ---------------------------------------------------------------------
+    match /shivirs/{shivirId} {
+      allow read: if volunteerExists() && canReadEvents();
+      allow create, update, delete: if volunteerExists() &&
+        ctx().perms.hasAny(['manage_events', 'manage_users', 'import_data']);
+
+      match /sessions/{sessionId} {
+        allow read: if volunteerExists() && canReadEvents();
+        allow create, update, delete: if volunteerExists() &&
+          ctx().perms.hasAny(['manage_events', 'manage_users', 'import_data']);
+      }
+
+      match /roster/{uniqueId} {
+        allow read: if volunteerExists() && canReadEvents();
+        allow create, update, delete: if volunteerExists() &&
+          ctx().perms.hasAny(['manage_events', 'manage_users', 'import_data', 'manage_attendance', 'edit_contacts']);
+      }
+
+      match /attendance/{logId} {
+        allow read: if volunteerExists() && canReadEvents();
+        allow create, update, delete: if volunteerExists() && canMarkAttendance();
+      }
+
+      match /agenda/{itemId} {
+        allow read: if volunteerExists() && canReadEvents();
+        allow create, update, delete: if volunteerExists() &&
+          ctx().perms.hasAny(['manage_events', 'manage_users', 'import_data']);
+      }
+    }
   }
 }

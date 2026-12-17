@@ -18,6 +18,7 @@ const EXACT = {
   "/santo-schedule": "Santo Schedule",
   "/my-contacts": "My Contacts",
   "/events": "Events",
+  "/shivir": "Shivir (Seminar)",
   "/bal-mandal": "Bal Mandal",
   "/bal-mandal/promotion": "Standard Promotion",
   "/admin/dashboard": "Dashboard",
