@@ -138,9 +138,10 @@ export default function App() {
                   them directly). See src/pages/legal/LegalShell.jsx. */}
               <Route path="/privacy" element={<PrivacyPolicyPage />} />
               <Route path="/terms" element={<TermsPage />} />
+              {/* Public read-only Stage Clock Display for TV / Stage Monitors (no login needed) */}
+              <Route path="/shivir/display/:shivirId" element={<ShivirStageDisplayPage />} />
 
               <Route element={<RequireAuth />}>
-                <Route path="/shivir/display/:shivirId" element={<ShivirStageDisplayPage />} />
                 <Route element={<AppLayout />}>
                   {/* PHASE 42 — every protected route is now gated to the role's own
                       nav links (RequireRoute). `/profile` is the intentional
