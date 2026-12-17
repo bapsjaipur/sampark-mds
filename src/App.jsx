@@ -67,6 +67,7 @@ const MyContactsPage = lazyRetry(() => import("./pages/MyContactsPage"));
 const ProfilePage = lazyRetry(() => import("./pages/ProfilePage"));
 const BalMandalDashboard = lazyRetry(() => import("./pages/BalMandalDashboard"));
 const ShivirPage = lazyRetry(() => import("./pages/ShivirPage"));
+const ShivirStageDisplayPage = lazyRetry(() => import("./pages/ShivirStageDisplayPage"));
 const StandardPromotionPage = lazyRetry(() => import("./pages/StandardPromotionPage"));
 const NotificationsPage = lazyRetry(() => import("./pages/NotificationsPage"));
 const NotFoundPage = lazyRetry(() => import("./pages/NotFoundPage"));
@@ -139,6 +140,7 @@ export default function App() {
               <Route path="/terms" element={<TermsPage />} />
 
               <Route element={<RequireAuth />}>
+                <Route path="/shivir/display/:shivirId" element={<ShivirStageDisplayPage />} />
                 <Route element={<AppLayout />}>
                   {/* PHASE 42 — every protected route is now gated to the role's own
                       nav links (RequireRoute). `/profile` is the intentional

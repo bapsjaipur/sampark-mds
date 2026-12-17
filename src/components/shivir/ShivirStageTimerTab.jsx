@@ -7,7 +7,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Play, Pause, RotateCcw, Maximize2, X, MessageSquare,
-  Zap, EyeOff, SkipForward, Clock, Send, Trash2,
+  Zap, EyeOff, SkipForward, Clock, Send, Trash2, Copy, ExternalLink, Check,
 } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -100,6 +100,7 @@ export default function ShivirStageTimerTab({ shivir, timerState, agenda, canMan
   const [customMsg, setCustomMsg] = useState('');
   const [customTitle, setCustomTitle] = useState('');
   const [customMins, setCustomMins] = useState(15);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   // Smooth local 250ms tick (0 Firestore reads!)
   useEffect(() => {
@@ -118,6 +119,8 @@ export default function ShivirStageTimerTab({ shivir, timerState, agenda, canMan
     warnSec: 180,
     theme: 'dark',
     displayMode: 'countdown',
+    clockScale: 100,
+    messageScale: 100,
     blackout: false,
     message: '',
     messageFlash: false,
@@ -263,6 +266,23 @@ export default function ShivirStageTimerTab({ shivir, timerState, agenda, canMan
   const themeCfg = THEMES[state.theme] || THEMES.dark;
   const realClock = new Date(nowMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const isClockMode = String(state.displayMode || 'countdown').startsWith('clock-');
+  const clockScale = Number(state.clockScale || 100) / 100;
+  const msgScale = Number(state.messageScale || 100) / 100;
+  const displayUrl = typeof window !== 'undefined' && shivir?.id
+    ? `${window.location.origin}/shivir/display/${shivir.id}`
+    : '';
+
+  const copyDisplayLink = async () => {
+    if (!displayUrl) return;
+    try {
+      await navigator.clipboard.writeText(displayUrl);
+      setCopiedLink(true);
+      showToast({ type: 'success', message: 'Copied Stage Display link! Open on any TV, Monitor, or Tablet.' });
+      setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      showToast({ type: 'info', message: displayUrl });
+    }
+  };
   const startInstantTimer = (mins, label) => {
     const dur = mins * 60;
     pushUpdate({
@@ -310,9 +330,13 @@ export default function ShivirStageTimerTab({ shivir, timerState, agenda, canMan
             <div
               className={cn(
                 'font-mono font-extrabold leading-none tracking-tight select-none',
-                state.theme === 'light' ? 'text-slate-900' : 'text-white',
-                isFull ? 'text-[14vw] sm:text-[11vw]' : 'text-4xl sm:text-5xl'
+                state.theme === 'light' ? 'text-slate-900' : 'text-white'
               )}
+              style={{
+                fontSize: isFull
+                  ? `calc(clamp(3.5rem, 13vw, 13rem) * ${clockScale})`
+                  : `calc(2.5rem * ${Math.min(1.3, clockScale)})`,
+              }}
             >
               {formatClockByMode(nowMs, state.displayMode)}
             </div>
@@ -321,9 +345,13 @@ export default function ShivirStageTimerTab({ shivir, timerState, agenda, canMan
               <div
                 className={cn(
                   'font-mono font-extrabold leading-none tracking-tight select-none',
-                  clockColorClass,
-                  isFull ? 'text-[18vw] sm:text-[14vw]' : 'text-5xl sm:text-6xl'
+                  clockColorClass
                 )}
+                style={{
+                  fontSize: isFull
+                    ? `calc(clamp(4.5rem, 17vw, 17rem) * ${clockScale})`
+                    : `calc(3rem * ${Math.min(1.3, clockScale)})`,
+                }}
               >
                 {formatMMSS(remainingSec)}
               </div>
@@ -341,9 +369,13 @@ export default function ShivirStageTimerTab({ shivir, timerState, agenda, canMan
                 'mt-4 max-w-3xl rounded-xl border-2 px-5 py-3 font-bold shadow-lg',
                 state.messageFlash
                   ? 'border-amber-400 bg-amber-500 text-slate-950 animate-pulse'
-                  : 'border-orange-500 bg-orange-600 text-white',
-                isFull ? 'text-xl sm:text-3xl' : 'text-xs sm:text-sm'
+                  : 'border-orange-500 bg-orange-600 text-white'
               )}
+              style={{
+                fontSize: isFull
+                  ? `calc(clamp(1.25rem, 2.8vw, 2.5rem) * ${msgScale})`
+                  : `calc(0.875rem * ${Math.min(1.3, msgScale)})`,
+              }}
             >
               {state.message}
             </div>
@@ -381,10 +413,30 @@ export default function ShivirStageTimerTab({ shivir, timerState, agenda, canMan
               Synced in real time across all connected stage, podium, and cabin screens.
             </p>
           </div>
-          <Button size="sm" variant="accent" onClick={openFullScreen}>
-            <Maximize2 className="h-3.5 w-3.5" />
-            Open Full-Screen Stage Display
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {displayUrl && (
+              <>
+                <Button size="sm" variant="secondary" onClick={copyDisplayLink} title="Copy shareable link for Stage Monitor / TV">
+                  {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedLink ? 'Copied Link' : 'Share TV / Monitor Link'}
+                </Button>
+                <a
+                  href={displayUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  title="Open standalone Stage Display in new tab"
+                >
+                  <ExternalLink className="h-3.5 w-3.5 text-sky-600" />
+                  New Tab
+                </a>
+              </>
+            )}
+            <Button size="sm" variant="accent" onClick={openFullScreen}>
+              <Maximize2 className="h-3.5 w-3.5" />
+              Full Screen
+            </Button>
+          </div>
         </div>
 
         <div className="h-52 sm:h-64 w-full">{renderStageFace(false)}</div>
@@ -448,6 +500,68 @@ export default function ShivirStageTimerTab({ shivir, timerState, agenda, canMan
                   <option value={300}>Last 5 mins</option>
                   <option value={600}>Last 10 mins</option>
                 </Select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  Clock / Timer Size ({state.clockScale ?? 100}%)
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => pushUpdate({ clockScale: Math.max(50, (state.clockScale ?? 100) - 10) })}
+                  >
+                    A-
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => pushUpdate({ clockScale: 100 })}
+                  >
+                    Reset
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => pushUpdate({ clockScale: Math.min(180, (state.clockScale ?? 100) + 10) })}
+                  >
+                    A+
+                  </Button>
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  Message Text Size ({state.messageScale ?? 100}%)
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => pushUpdate({ messageScale: Math.max(60, (state.messageScale ?? 100) - 10) })}
+                  >
+                    A-
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => pushUpdate({ messageScale: 100 })}
+                  >
+                    Reset
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => pushUpdate({ messageScale: Math.min(180, (state.messageScale ?? 100) + 10) })}
+                  >
+                    A+
+                  </Button>
+                </div>
               </div>
             </div>
 
