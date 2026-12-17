@@ -5,7 +5,7 @@ import { Html5Qrcode } from 'html5-qrcode';
 import {
   QrCode, Camera, CameraOff, Keyboard, CheckCircle2,
   AlertTriangle, XCircle, Search, WifiOff, RefreshCw, ShieldCheck, History, Eye,
-  Maximize2, X,
+  Maximize2, X, Flashlight, SwitchCamera, Activity,
 } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -55,6 +55,8 @@ export default function ShivirScannerTab({
   // Camera Scanner State
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState('');
+  const [facingMode, setFacingMode] = useState('environment');
+  const [torchOn, setTorchOn] = useState(false);
   const qrInstanceRef = useRef(null);
   const lastScanRef = useRef({ code: '', time: 0 });
 
@@ -243,15 +245,16 @@ export default function ShivirScannerTab({
       }
     }
     setCameraActive(false);
+    setTorchOn(false);
   }, []);
 
-  const startCamera = async () => {
+  const startCamera = useCallback(async (mode = facingMode) => {
     setCameraError('');
     try {
       const inst = new Html5Qrcode(SCANNER_REGION_ID);
       qrInstanceRef.current = inst;
       await inst.start(
-        { facingMode: 'environment' },
+        { facingMode: mode },
         { fps: 10, qrbox: { width: 220, height: 220 } },
         (decodedText) => {
           const now = Date.now();
@@ -268,6 +271,28 @@ export default function ShivirScannerTab({
     } catch (err) {
       setCameraError(err?.message || 'Camera access denied or unavailable on this device.');
       setCameraActive(false);
+    }
+  }, [facingMode, processScan]);
+
+  const toggleTorch = async () => {
+    const inst = fullScreenOpen ? fsQrRef.current : qrInstanceRef.current;
+    if (!inst) return;
+    const next = !torchOn;
+    try {
+      await inst.applyVideoConstraints({ advanced: [{ torch: next }] });
+      setTorchOn(next);
+    } catch {
+      setCameraError('Flashlight / torch is not supported by this camera.');
+    }
+  };
+
+  const handleSwitchCamera = async () => {
+    const nextMode = facingMode === 'environment' ? 'user' : 'environment';
+    setFacingMode(nextMode);
+    setTorchOn(false);
+    if (!fullScreenOpen && cameraActive) {
+      await stopCamera();
+      await startCamera(nextMode);
     }
   };
 
@@ -309,7 +334,7 @@ export default function ShivirScannerTab({
         const inst = new Html5Qrcode('shivir-qr-fullscreen-region');
         fsQrRef.current = inst;
         await inst.start(
-          { facingMode: 'environment' },
+          { facingMode },
           { fps: 10, qrbox: { width: 200, height: 200 } },
           (decodedText) => {
             const now = Date.now();
@@ -329,7 +354,7 @@ export default function ShivirScannerTab({
       clearTimeout(timer);
       stopFullScreenCamera();
     };
-  }, [fullScreenOpen, processScan, stopFullScreenCamera]);
+  }, [fullScreenOpen, facingMode, processScan, stopFullScreenCamera]);
 
   const handleManualSubmit = (e) => {
     e.preventDefault();
@@ -375,6 +400,16 @@ export default function ShivirScannerTab({
       .sort((a, b) => String(b.clientTimestamp || '').localeCompare(String(a.clientTimestamp || '')));
   }, [mergedAttendance, selectedSessionId, rosterMap, historySearch]);
 
+  // Live Gate Throughput (last 5 minutes)
+  const throughput = useMemo(() => {
+    const cutoff = Date.now() - 5 * 60 * 1000;
+    const recent = sessionHistory.filter((r) => {
+      const t = r.clientTimestamp ? new Date(r.clientTimestamp).getTime() : 0;
+      return t >= cutoff;
+    }).length;
+    return { last5Min: recent, perMin: (recent / 5).toFixed(1) };
+  }, [sessionHistory]);
+
   return (
     <div className="space-y-4">
       {/* Sticky Session & Gate Selector */}
@@ -413,12 +448,22 @@ export default function ShivirScannerTab({
           </div>
 
           <div className="flex items-end justify-between gap-2">
-            <div className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs">
-              <p className="text-[10px] font-semibold uppercase text-slate-400">Session Headcount</p>
-              <p className="text-base font-bold text-slate-900">
-                {sessionAttendanceMap.size}{' '}
-                <span className="text-xs font-normal text-slate-500">/ {roster.length}</span>
-              </p>
+            <div className="flex items-center gap-2">
+              <div className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs">
+                <p className="text-[10px] font-semibold uppercase text-slate-400">Session Headcount</p>
+                <p className="text-base font-bold text-slate-900">
+                  {sessionAttendanceMap.size}{' '}
+                  <span className="text-xs font-normal text-slate-500">/ {roster.length}</span>
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs" title="Live Gate Speed (last 5 min)">
+                <p className="flex items-center gap-1 text-[10px] font-semibold uppercase text-slate-400">
+                  <Activity className="h-3 w-3 text-emerald-500" /> Speed
+                </p>
+                <p className="text-base font-bold text-slate-900">
+                  {throughput.perMin} <span className="text-[11px] font-normal text-slate-500">/min</span>
+                </p>
+              </div>
             </div>
             <div className="flex items-center gap-1.5">
               <Button
@@ -493,20 +538,32 @@ export default function ShivirScannerTab({
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Left: Camera QR Scanner + Manual/USB Input */}
         <Card className="p-4 space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <QrCode className="h-4 w-4 text-orange-600" />
               <h4 className="text-sm font-semibold text-slate-900">Camera QR Scanner</h4>
             </div>
-            {cameraActive ? (
-              <Button size="sm" variant="danger" onClick={stopCamera}>
-                <CameraOff className="h-3.5 w-3.5" /> Stop Camera
-              </Button>
-            ) : (
-              <Button size="sm" variant="accent" onClick={startCamera}>
-                <Camera className="h-3.5 w-3.5" /> Start Camera
-              </Button>
-            )}
+            <div className="flex items-center gap-1.5">
+              {cameraActive && (
+                <>
+                  <Button size="sm" variant={torchOn ? 'accent' : 'secondary'} onClick={toggleTorch} title="Toggle Flashlight">
+                    <Flashlight className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={handleSwitchCamera} title="Switch Front / Back Camera">
+                    <SwitchCamera className="h-3.5 w-3.5" />
+                  </Button>
+                </>
+              )}
+              {cameraActive ? (
+                <Button size="sm" variant="danger" onClick={stopCamera}>
+                  <CameraOff className="h-3.5 w-3.5" /> Stop
+                </Button>
+              ) : (
+                <Button size="sm" variant="accent" onClick={() => startCamera(facingMode)}>
+                  <Camera className="h-3.5 w-3.5" /> Start Camera
+                </Button>
+              )}
+            </div>
           </div>
 
           <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-950">
@@ -761,17 +818,36 @@ export default function ShivirScannerTab({
                     {currentSession?.sessionId || 'Session'} · {gateName}
                   </p>
                   <p className="text-[11px] text-slate-400">
-                    Headcount: <strong className="text-white">{sessionAttendanceMap.size}</strong> / {roster.length}
-                    {!isOnline ? ' · Offline Mode' : ''}
+                    Headcount: <strong className="text-white">{sessionAttendanceMap.size}</strong>/{roster.length} ·{' '}
+                    <strong className="text-emerald-400">{throughput.perMin}/min</strong>
+                    {!isOnline ? ' · Offline' : ''}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={exitFullScreen}
-                  className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700"
-                >
-                  <X className="h-4 w-4" /> Exit
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={toggleTorch}
+                    title="Toggle Flashlight"
+                    className={`rounded-lg p-1.5 ${torchOn ? 'bg-orange-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}
+                  >
+                    <Flashlight className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSwitchCamera}
+                    title="Switch Camera"
+                    className="rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700"
+                  >
+                    <SwitchCamera className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={exitFullScreen}
+                    className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-700"
+                  >
+                    <X className="h-4 w-4" /> Exit
+                  </button>
+                </div>
               </div>
 
               <div className="my-1.5 flex-1 min-h-0 overflow-hidden rounded-xl border border-slate-800 bg-black flex items-center justify-center">

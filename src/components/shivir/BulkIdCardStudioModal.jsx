@@ -45,6 +45,7 @@ const DEFAULT_SETTINGS = {
   marginY: 10,
   gapX: 4,
   gapY: 4,
+  bleedMm: 0,
   cropMarks: true,
   fields: DEFAULT_FIELDS,
 };
@@ -177,10 +178,13 @@ function drawAutoFitCustomFont(doc, text, xMm, yMm, maxWidthMm, basePt, fontFami
 export default function BulkIdCardStudioModal({ open, onClose, shivir, roster }) {
   const { showToast } = useToast();
   const tplInputRef = useRef(null);
+  const backTplInputRef = useRef(null);
 
   const [settings, setSettings] = useState(loadSavedSettings);
   const [templateDataUrl, setTemplateDataUrl] = useState('');
   const [templateFormat, setTemplateFormat] = useState('PNG');
+  const [backTemplateDataUrl, setBackTemplateDataUrl] = useState('');
+  const [backTemplateFormat, setBackTemplateFormat] = useState('PNG');
   const [activeFieldKey, setActiveFieldKey] = useState('fullName');
   const [sampleIdx, setSampleIdx] = useState(0);
   const [sampleQrUrl, setSampleQrUrl] = useState('');
@@ -278,6 +282,18 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
     e.target.value = '';
   };
 
+  const handleBackTemplateUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setBackTemplateDataUrl(String(reader.result || ''));
+      setBackTemplateFormat(file.type.includes('jpeg') || file.type.includes('jpg') ? 'JPEG' : 'PNG');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
   /** Generates a ready-to-test blank Shivir ID card template PNG on canvas */
   const useSampleBlankTemplate = () => {
     const canvas = document.createElement('canvas');
@@ -344,7 +360,33 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
     });
 
     const { cols, perPage } = grid;
-    const { cardW, cardH, marginX, marginY, gapX, gapY, cropMarks, fields } = settings;
+    const { cardW, cardH, marginX, marginY, gapX, gapY, bleedMm = 0, cropMarks, fields } = settings;
+    const bleed = Math.max(0, Number(bleedMm) || 0);
+
+    const renderMirroredBackPage = (countOnPage) => {
+      doc.addPage([sheet.w, sheet.h]);
+      doc.setFillColor(255, 255, 255);
+      doc.rect(0, 0, sheet.w, sheet.h, 'F');
+      for (let j = 0; j < countOnPage; j++) {
+        const col = j % cols;
+        const row = Math.floor(j / cols);
+        // Mirror column horizontally for duplex alignment
+        const mCol = cols - 1 - col;
+        const bx = marginX + mCol * (cardW + gapX);
+        const by = marginY + row * (cardH + gapY);
+        doc.addImage(
+          backTemplateDataUrl,
+          backTemplateFormat,
+          bx - bleed,
+          by - bleed,
+          cardW + bleed * 2,
+          cardH + bleed * 2,
+          undefined,
+          'NONE'
+        );
+        if (cropMarks) drawCornerCropMarks(doc, bx, by, cardW, cardH);
+      }
+    };
 
     for (let i = 0; i < list.length; i++) {
       if (i % 20 === 0) {
@@ -352,7 +394,10 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
         await new Promise((r) => setTimeout(r, 0));
       }
       const idxOnPage = i % perPage;
-      if (i > 0 && idxOnPage === 0) doc.addPage([sheet.w, sheet.h]);
+      if (i > 0 && idxOnPage === 0) {
+        if (backTemplateDataUrl) renderMirroredBackPage(perPage);
+        doc.addPage([sheet.w, sheet.h]);
+      }
 
       if (idxOnPage === 0) {
         // Solid white full-sheet background so CorelDRAW/Illustrator reads exact sheet MediaBox
@@ -372,7 +417,16 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
       const y = marginY + row * (cardH + gapY);
 
       if (templateDataUrl) {
-        doc.addImage(templateDataUrl, templateFormat, x, y, cardW, cardH, undefined, 'NONE');
+        doc.addImage(
+          templateDataUrl,
+          templateFormat,
+          x - bleed,
+          y - bleed,
+          cardW + bleed * 2,
+          cardH + bleed * 2,
+          undefined,
+          'NONE'
+        );
       } else {
         doc.setFillColor(255, 255, 255);
         doc.rect(x, y, cardW, cardH, 'F');
@@ -424,6 +478,10 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
           );
         }
       }
+    }
+    if (backTemplateDataUrl && list.length > 0) {
+      const rem = list.length % perPage || perPage;
+      renderMirroredBackPage(rem);
     }
     return doc;
   };
@@ -493,12 +551,28 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
                   Clear
                 </Button>
               )}
+              <Button size="sm" variant="secondary" onClick={() => backTplInputRef.current?.click()}>
+                <Upload className="h-3.5 w-3.5 text-purple-600" />
+                {backTemplateDataUrl ? 'Change Back Side' : 'Back Side (Duplex)'}
+              </Button>
+              {backTemplateDataUrl && (
+                <Button size="sm" variant="ghost" onClick={() => setBackTemplateDataUrl('')}>
+                  Clear Back
+                </Button>
+              )}
               <input
                 ref={tplInputRef}
                 type="file"
                 accept="image/png,image/jpeg,image/jpg"
                 className="hidden"
                 onChange={handleTemplateUpload}
+              />
+              <input
+                ref={backTplInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/jpg"
+                className="hidden"
+                onChange={handleBackTemplateUpload}
               />
             </div>
             <p className="text-[11px] text-slate-400">
@@ -549,8 +623,8 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
           </div>
         </div>
 
-        {/* Card Size, Margins & Gaps */}
-        <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+        {/* Card Size, Margins, Gaps & Bleed */}
+        <div className="grid grid-cols-3 gap-2 sm:grid-cols-7">
           <div>
             <label className="block text-[10px] font-medium text-slate-500">Card W (mm)</label>
             <Input
@@ -608,6 +682,18 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
               step="0.5"
               value={settings.gapY}
               onChange={(e) => setSettings((p) => ({ ...p, gapY: Number(e.target.value) || 0 }))}
+              className="text-xs"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-medium text-slate-500">Bleed (mm)</label>
+            <Input
+              type="number"
+              step="0.5"
+              min="0"
+              max="5"
+              value={settings.bleedMm ?? 0}
+              onChange={(e) => setSettings((p) => ({ ...p, bleedMm: Number(e.target.value) || 0 }))}
               className="text-xs"
             />
           </div>
