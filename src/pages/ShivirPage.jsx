@@ -440,6 +440,8 @@ export default function ShivirPage() {
                   sessions={sessions}
                   roster={roster}
                   mergedAttendance={mergedAttendance}
+                  canMark={canScan}
+                  volunteer={volunteer}
                 />
               )}
               {(isAttendanceOnly || activeTab === 'scanner') && (

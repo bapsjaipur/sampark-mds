@@ -5,18 +5,19 @@ import { Html5Qrcode } from 'html5-qrcode';
 import {
   QrCode, Camera, CameraOff, Keyboard, CheckCircle2,
   AlertTriangle, XCircle, Search, WifiOff, RefreshCw, ShieldCheck, History, Eye,
-  Maximize2, X, Flashlight, SwitchCamera, Activity,
+  Maximize2, X, Flashlight, SwitchCamera, Activity, Undo2,
 } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { Input, Select } from '../ui/Input';
 import Modal from '../ui/Modal';
-import { markShivirAttendance } from '../../services/shivirService';
+import { markShivirAttendance, unmarkShivirAttendance } from '../../services/shivirService';
 import {
   playSuccessBeep,
   playDuplicateBeep,
   playErrorBuzz,
+  removeSingleOfflineScan,
 } from '../../lib/shivirOffline';
 import { cn } from '../../lib/cn';
 
@@ -208,6 +209,7 @@ export default function ShivirScannerTab({
 
       setFeedback({
         state: 'success',
+        uniqueId: uid,
         title: `Valid Entry: ${person.fullName}`,
         subtitle: `${uid} · ${person.mandal || '—'}${person.sevaRole ? ` · ${person.sevaRole}` : ''}`,
         meta:
@@ -230,6 +232,31 @@ export default function ShivirScannerTab({
       ]);
     },
     [selectedSessionId, gateName, rosterMap, cardCodeMap, sessionAttendanceMap, shivir.id, shivir?.requireQrToken, volunteer]
+  );
+
+  const handleUndoAttendance = useCallback(
+    async (uid) => {
+      if (!uid || !selectedSessionId) return;
+      const cleanUid = String(uid).trim().toUpperCase();
+      removeSingleOfflineScan(shivir.id, selectedSessionId, cleanUid);
+      try {
+        if (typeof navigator === 'undefined' || navigator.onLine) {
+          await unmarkShivirAttendance(shivir.id, selectedSessionId, cleanUid);
+        }
+      } catch {
+        // ignore if only existed in local offline queue
+      }
+      setRecentScans((prev) => prev.filter((s) => s.uniqueId !== cleanUid));
+      if (feedback?.uniqueId === cleanUid) {
+        setFeedback({
+          state: 'duplicate',
+          title: `Undone: ${cleanUid}`,
+          subtitle: `Removed accidental attendance mark for ${selectedSessionId}.`,
+          time: new Date().toLocaleTimeString(),
+        });
+      }
+    },
+    [shivir.id, selectedSessionId, feedback?.uniqueId]
   );
 
   // Camera lifecycle
@@ -538,7 +565,19 @@ export default function ShivirScannerTab({
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2">
               <p className="text-base font-bold">{feedback.title}</p>
-              <span className="text-xs font-medium opacity-75">{feedback.time}</span>
+              <div className="flex items-center gap-2">
+                {feedback.state === 'success' && feedback.uniqueId && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => handleUndoAttendance(feedback.uniqueId)}
+                    title="Undo accidental mark"
+                  >
+                    <Undo2 className="h-3.5 w-3.5 text-rose-600" /> Undo
+                  </Button>
+                )}
+                <span className="text-xs font-medium opacity-75">{feedback.time}</span>
+              </div>
             </div>
             <p className="mt-0.5 text-sm font-medium opacity-90">{feedback.subtitle}</p>
             {feedback.meta && <p className="mt-1 text-xs opacity-75">{feedback.meta}</p>}
@@ -740,16 +779,30 @@ export default function ShivirScannerTab({
                       {row.clientTimestamp ? new Date(row.clientTimestamp).toLocaleTimeString() : '—'}
                     </td>
                     <td className="px-3 py-2 text-right">
-                      {row.person && (
+                      <div className="inline-flex items-center gap-1">
+                        {row.person && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setDetailPerson(row.person)}
+                            title="View participant details"
+                          >
+                            <Eye className="h-3.5 w-3.5 text-slate-600" /> View
+                          </Button>
+                        )}
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => setDetailPerson(row.person)}
-                          title="View participant details"
+                          onClick={() => {
+                            if (window.confirm(`Undo attendance for ${row.uniqueId}?`)) {
+                              handleUndoAttendance(row.uniqueId);
+                            }
+                          }}
+                          title="Undo / Remove attendance mark"
                         >
-                          <Eye className="h-3.5 w-3.5 text-slate-600" /> View
+                          <Undo2 className="h-3.5 w-3.5 text-rose-500" />
                         </Button>
-                      )}
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -896,7 +949,18 @@ export default function ShivirScannerTab({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-sm font-bold">{feedback.title}</p>
-                    <span className="text-[11px] opacity-75">{feedback.time}</span>
+                    <div className="flex items-center gap-1.5">
+                      {feedback.state === 'success' && feedback.uniqueId && (
+                        <button
+                          type="button"
+                          onClick={() => handleUndoAttendance(feedback.uniqueId)}
+                          className="inline-flex items-center gap-1 rounded bg-white/90 px-2 py-0.5 text-[11px] font-semibold text-rose-600 shadow-sm"
+                        >
+                          <Undo2 className="h-3 w-3" /> Undo
+                        </button>
+                      )}
+                      <span className="text-[11px] opacity-75">{feedback.time}</span>
+                    </div>
                   </div>
                   <p className="mt-0.5 text-xs font-medium">{feedback.subtitle}</p>
                   {feedback.meta && <p className="mt-1 text-[11px] opacity-75">{feedback.meta}</p>}

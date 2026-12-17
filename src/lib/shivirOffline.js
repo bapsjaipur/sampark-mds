@@ -81,6 +81,11 @@ export function removeOfflineScans(docKeys) {
   }
 }
 
+export function removeSingleOfflineScan(shivirId, sessionId, uniqueId) {
+  const uid = String(uniqueId || '').trim().toUpperCase();
+  return removeOfflineScans([`${shivirId}__${sessionId}__${uid}`]);
+}
+
 // ── 3-State Audio Feedback (Web Audio API — zero external assets, works offline) ──
 let audioCtx = null;
 function getAudioCtx() {
