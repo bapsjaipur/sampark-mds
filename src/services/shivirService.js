@@ -72,6 +72,25 @@ export async function updateShivir(shivirId, updates) {
   });
 }
 
+/** Delete a Shivir and its subcollections (sessions, roster, attendance, agenda) */
+export async function deleteShivir(shivirId) {
+  const subCols = ['sessions', 'roster', 'attendance', 'agenda'];
+  for (const sub of subCols) {
+    const snap = await getDocs(collection(db, SHIVIRS_COL, shivirId, sub));
+    if (!snap.empty) {
+      const CHUNK = 400;
+      for (let i = 0; i < snap.docs.length; i += CHUNK) {
+        const batch = writeBatch(db);
+        for (const d of snap.docs.slice(i, i + CHUNK)) {
+          batch.delete(d.ref);
+        }
+        await batch.commit();
+      }
+    }
+  }
+  await deleteDoc(doc(db, SHIVIRS_COL, shivirId));
+}
+
 /** Subscribe to sessions of a Shivir */
 export function subscribeShivirSessions(shivirId, onData, onError) {
   if (!shivirId) return () => {};

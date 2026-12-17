@@ -7,7 +7,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Plus, Edit2, LayoutDashboard, QrCode, Users, Clock,
-  FileBarChart2, Wifi, WifiOff, RefreshCw, Sparkles, MapPin, Calendar, ListOrdered, BookOpen, Settings,
+  FileBarChart2, Wifi, WifiOff, RefreshCw, Sparkles, MapPin, Calendar, ListOrdered, BookOpen, Settings, Trash2,
 } from 'lucide-react';
 import { useAuth } from '../hooks/usePermissions';
 import { Card } from '../components/ui/Card';
@@ -27,6 +27,7 @@ import {
   subscribeShivirs,
   createShivir,
   updateShivir,
+  deleteShivir,
   subscribeShivirSessions,
   subscribeShivirRoster,
   subscribeShivirAttendance,
@@ -239,6 +240,26 @@ export default function ShivirPage() {
     }
   };
 
+  const handleDeleteShivir = async () => {
+    if (!selectedShivir) return;
+    if (
+      !window.confirm(
+        `Permanently delete "${selectedShivir.title} (${selectedShivir.year})" along with all its sessions, roster, attendance, and agenda? This cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    try {
+      const deletedId = selectedShivir.id;
+      await deleteShivir(deletedId);
+      saveShivirCache(deletedId, { roster: [], sessions: [], attendance: [] });
+      setSelectedShivirId('');
+      showToast({ type: 'info', message: `Deleted Shivir "${selectedShivir.title}".` });
+    } catch (err) {
+      showToast({ type: 'error', message: err?.message || 'Failed to delete Shivir.' });
+    }
+  };
+
   return (
     <div className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6 sm:py-8">
       {/* Header */}
@@ -358,16 +379,26 @@ export default function ShivirPage() {
               </div>
 
               {canManage && selectedShivir && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    setEditingShivir(selectedShivir);
-                    setModalOpen(true);
-                  }}
-                >
-                  <Edit2 className="h-3.5 w-3.5" /> Edit Shivir
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      setEditingShivir(selectedShivir);
+                      setModalOpen(true);
+                    }}
+                  >
+                    <Edit2 className="h-3.5 w-3.5" /> Edit Shivir
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={handleDeleteShivir}
+                    title="Delete Shivir"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Delete
+                  </Button>
+                </div>
               )}
             </div>
           </Card>
