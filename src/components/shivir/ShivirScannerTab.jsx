@@ -707,10 +707,10 @@ export default function ShivirScannerTab({
             )}
           </div>
 
-          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end sm:justify-between">
-            <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+          <div className="flex flex-col gap-2">
+            <div className="grid grid-cols-2 gap-2">
               <div className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs">
-                <p className="text-[10px] font-semibold uppercase text-slate-400">Session Headcount</p>
+                <p className="text-[10px] font-semibold uppercase text-slate-400 truncate">Session Headcount</p>
                 <p className="text-base font-bold text-slate-900">
                   {sessionAttendanceMap.size}{' '}
                   <span className="text-xs font-normal text-slate-500">/ {roster.length}</span>
@@ -725,15 +725,15 @@ export default function ShivirScannerTab({
                 </p>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:gap-1.5">
+            <div className="grid grid-cols-2 gap-2">
               <Button
                 size="sm"
                 variant="accent"
                 onClick={enterFullScreen}
-                className="w-full sm:w-auto justify-center"
+                className="w-full justify-center whitespace-nowrap"
                 title="Open 50/50 Full-Screen Mobile Scanner"
               >
-                <Maximize2 className="h-3.5 w-3.5" />
+                <Maximize2 className="h-3.5 w-3.5 shrink-0" />
                 Full Screen
               </Button>
               <Button
@@ -746,11 +746,11 @@ export default function ShivirScannerTab({
                     return next;
                   });
                 }}
-                className="w-full sm:w-auto justify-center"
+                className="w-full justify-center whitespace-nowrap"
                 title="Toggle Dry-Run Test Mode (scans real QR cards & shows Green/Amber/Red without saving)"
               >
-                <ShieldCheck className={cn('h-3.5 w-3.5', testMode ? 'text-white' : 'text-emerald-600')} />
-                {testMode ? 'Test Mode: ON' : 'Test Mode'}
+                <ShieldCheck className={cn('h-3.5 w-3.5 shrink-0', testMode ? 'text-white' : 'text-emerald-600')} />
+                {testMode ? 'Test: ON' : 'Test Mode'}
               </Button>
             </div>
           </div>
