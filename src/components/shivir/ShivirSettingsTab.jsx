@@ -5,13 +5,14 @@
 
 import { useState, useEffect, useRef } from 'react';
 import {
-  Settings, Plus, Trash2, Save, Shield, Upload, Image as ImageIcon, CheckCircle2, Clock, MapPin,
+  Settings, Plus, Trash2, Save, Shield, Upload, Image as ImageIcon, CheckCircle2, Clock, MapPin, AlertTriangle,
 } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Input, Select } from '../ui/Input';
-import { updateShivir } from '../../services/shivirService';
+import { updateShivir, clearShivirAttendance } from '../../services/shivirService';
 import { useToast } from '../../contexts/ToastContext';
+import { confirmDialog } from '../ui/ConfirmHost';
 import { useVolunteers } from '../../hooks/useVolunteers';
 import {
   getShivirTemplateKey,
@@ -31,7 +32,7 @@ const DEFAULT_FORM_CONFIG = {
   showStatus: true,
 };
 
-export default function ShivirSettingsTab({ shivir }) {
+export default function ShivirSettingsTab({ shivir, sessions = [] }) {
   const { showToast } = useToast();
   const { volunteers } = useVolunteers();
   const tplRef = useRef(null);
@@ -58,6 +59,8 @@ export default function ShivirSettingsTab({ shivir }) {
   );
   const [newGateName, setNewGateName] = useState('');
   const [newGateVolunteerId, setNewGateVolunteerId] = useState('');
+  const [clearSessionId, setClearSessionId] = useState('all');
+  const [clearingAtt, setClearingAtt] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const [defaultTpl, setDefaultTpl] = useState('');
@@ -191,6 +194,35 @@ export default function ShivirSettingsTab({ shivir }) {
     await clearShivirTemplate(shivir.id);
     setDefaultTpl('');
     showToast({ type: 'info', message: 'Cleared default ID Card template.' });
+  };
+
+  const handleClearAttendance = async () => {
+    const isAll = clearSessionId === 'all';
+    const sessObj = sessions.find((s) => s.id === clearSessionId);
+    const scopeLabel = isAll
+      ? 'ALL sessions of this Shivir'
+      : `session "${sessObj?.sessionId || clearSessionId} — ${sessObj?.sessionName || ''}"`;
+
+    const ok = await confirmDialog({
+      title: isAll ? 'Clear ALL Attendance?' : `Clear Attendance for ${sessObj?.sessionId || 'Session'}?`,
+      message: `This will permanently delete all attendance records for ${scopeLabel}. This cannot be undone.`,
+      confirmText: 'Yes, Clear Attendance',
+      tone: 'danger',
+    });
+    if (!ok) return;
+
+    setClearingAtt(true);
+    try {
+      const count = await clearShivirAttendance(shivir.id, clearSessionId);
+      showToast({
+        type: 'success',
+        message: `Cleared ${count} attendance record(s) from ${scopeLabel}.`,
+      });
+    } catch (err) {
+      showToast({ type: 'error', message: err?.message || 'Failed to clear attendance.' });
+    } finally {
+      setClearingAtt(false);
+    }
   };
 
   const handleSaveAll = async () => {
@@ -617,6 +649,42 @@ export default function ShivirSettingsTab({ shivir }) {
             </div>
           </div>
         )}
+      </Card>
+
+      {/* 5. Danger Zone: Clear Attendance (Session-wise or All Sessions) */}
+      <Card className="border-rose-200 bg-rose-50/30 p-4 sm:p-5 space-y-3">
+        <div>
+          <h4 className="flex items-center gap-1.5 text-sm font-semibold text-rose-900">
+            <AlertTriangle className="h-4 w-4 text-rose-600" />
+            Clear Attendance Records (Admin Only)
+          </h4>
+          <p className="text-xs text-rose-700/80">
+            Reset attendance for a specific session (e.g. after testing) or clear all sessions for this Shivir.
+          </p>
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <Select
+            value={clearSessionId}
+            onChange={(e) => setClearSessionId(e.target.value)}
+            className="sm:w-72"
+          >
+            <option value="all">All Sessions (Entire Shivir)</option>
+            {sessions.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.sessionId} · {s.eventDay} — {s.sessionName}
+              </option>
+            ))}
+          </Select>
+          <Button
+            size="sm"
+            variant="dangerSolid"
+            onClick={handleClearAttendance}
+            disabled={clearingAtt}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {clearingAtt ? 'Clearing…' : 'Clear Attendance'}
+          </Button>
+        </div>
       </Card>
     </div>
   );

@@ -516,7 +516,7 @@ export default function ShivirPage() {
                 />
               )}
               {activeTab === 'settings' && canManage && (
-                <ShivirSettingsTab shivir={selectedShivir} />
+                <ShivirSettingsTab shivir={selectedShivir} sessions={sessions} />
               )}
             </div>
           )}

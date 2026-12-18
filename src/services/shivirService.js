@@ -541,6 +541,37 @@ export async function unmarkShivirAttendance(shivirId, sessionId, uniqueId) {
   await deleteDoc(doc(db, SHIVIRS_COL, shivirId, 'attendance', docId));
 }
 
+/** Clear attendance for a specific session or ALL sessions of a Shivir (chunked WriteBatch + offline queue) */
+export async function clearShivirAttendance(shivirId, sessionId = null) {
+  const targetSid = sessionId && sessionId !== 'all' ? String(sessionId).trim() : null;
+
+  // 1. Clear matching offline queued scans
+  const offlineItems = loadOfflineQueue(shivirId).filter(
+    (item) => !targetSid || item.sessionId === targetSid
+  );
+  if (offlineItems.length) {
+    removeOfflineScans(
+      offlineItems.map((i) => `${i.shivirId}__${i.sessionId}__${i.uniqueId}`)
+    );
+  }
+
+  // 2. Clear Firestore attendance docs
+  const snap = await getDocs(collection(db, SHIVIRS_COL, shivirId, 'attendance'));
+  const docsToDelete = targetSid
+    ? snap.docs.filter((d) => d.data()?.sessionId === targetSid)
+    : snap.docs;
+
+  const CHUNK = 400;
+  for (let i = 0; i < docsToDelete.length; i += CHUNK) {
+    const batch = writeBatch(db);
+    for (const d of docsToDelete.slice(i, i + CHUNK)) {
+      batch.delete(d.ref);
+    }
+    await batch.commit();
+  }
+  return docsToDelete.length + offlineItems.length;
+}
+
 /** Flush all pending offline scans for a Shivir (or all Shivirs) to Firestore */
 export async function syncOfflineShivirQueue(shivirId = null) {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
