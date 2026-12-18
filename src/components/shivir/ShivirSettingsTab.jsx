@@ -5,13 +5,14 @@
 
 import { useState, useEffect, useRef } from 'react';
 import {
-  Settings, Plus, Trash2, Save, Shield, Upload, Image as ImageIcon, CheckCircle2, Clock,
+  Settings, Plus, Trash2, Save, Shield, Upload, Image as ImageIcon, CheckCircle2, Clock, MapPin,
 } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Input, Select } from '../ui/Input';
 import { updateShivir } from '../../services/shivirService';
 import { useToast } from '../../contexts/ToastContext';
+import { useVolunteers } from '../../hooks/useVolunteers';
 
 const DEFAULT_FORM_CONFIG = {
   showMandal: true,
@@ -28,6 +29,7 @@ export function getShivirTemplateKey(shivirId) {
 
 export default function ShivirSettingsTab({ shivir }) {
   const { showToast } = useToast();
+  const { volunteers } = useVolunteers();
   const tplRef = useRef(null);
 
   const [requireQrToken, setRequireQrToken] = useState(Boolean(shivir?.requireQrToken));
@@ -47,6 +49,11 @@ export default function ShivirSettingsTab({ shivir }) {
     Array.isArray(shivir?.customColumns) ? shivir.customColumns : []
   );
   const [newColName, setNewColName] = useState('');
+  const [gateStations, setGateStations] = useState(() =>
+    Array.isArray(shivir?.gateStations) ? shivir.gateStations : []
+  );
+  const [newGateName, setNewGateName] = useState('');
+  const [newGateVolunteerId, setNewGateVolunteerId] = useState('');
   const [saving, setSaving] = useState(false);
 
   const [defaultTpl, setDefaultTpl] = useState(() => {
@@ -69,6 +76,7 @@ export default function ShivirSettingsTab({ shivir }) {
     setSkipAttendanceWindow(Boolean(shivir?.skipAttendanceWindow));
     setFormCfg({ ...DEFAULT_FORM_CONFIG, ...(shivir?.formConfig || {}) });
     setCustomColumns(Array.isArray(shivir?.customColumns) ? shivir.customColumns : []);
+    setGateStations(Array.isArray(shivir?.gateStations) ? shivir.gateStations : []);
     try {
       setDefaultTpl(localStorage.getItem(getShivirTemplateKey(shivir?.id)) || '');
     } catch {
@@ -89,6 +97,45 @@ export default function ShivirSettingsTab({ shivir }) {
 
   const removeCustomCol = (col) => {
     setCustomColumns((prev) => prev.filter((c) => c !== col));
+  };
+
+  const addGateStation = () => {
+    const clean = newGateName.trim();
+    if (!clean) return;
+    if (gateStations.some((g) => g.name.toLowerCase() === clean.toLowerCase())) {
+      showToast({ type: 'info', message: `"${clean}" gate spot already exists.` });
+      return;
+    }
+    const vol = volunteers.find((v) => v.id === newGateVolunteerId);
+    setGateStations((prev) => [
+      ...prev,
+      {
+        name: clean,
+        assignedVolunteerId: vol?.id || '',
+        assignedVolunteerName: vol?.name || '',
+      },
+    ]);
+    setNewGateName('');
+    setNewGateVolunteerId('');
+  };
+
+  const removeGateStation = (name) => {
+    setGateStations((prev) => prev.filter((g) => g.name !== name));
+  };
+
+  const updateGateVolunteer = (gateName, volId) => {
+    const vol = volunteers.find((v) => v.id === volId);
+    setGateStations((prev) =>
+      prev.map((g) =>
+        g.name === gateName
+          ? {
+              ...g,
+              assignedVolunteerId: vol?.id || '',
+              assignedVolunteerName: vol?.name || '',
+            }
+          : g
+      )
+    );
   };
 
   const handleUploadTemplate = (e) => {
@@ -134,6 +181,7 @@ export default function ShivirSettingsTab({ shivir }) {
         skipAttendanceWindow,
         formConfig: formCfg,
         customColumns,
+        gateStations,
       });
       showToast({ type: 'success', message: 'Shivir settings & custom form saved.' });
     } catch (err) {
@@ -286,6 +334,83 @@ export default function ShivirSettingsTab({ shivir }) {
             </span>
           </label>
         </div>
+      </Card>
+
+      {/* 2b. Fixed Gate / Station Spots (Optional Auto-Assign Volunteer) */}
+      <Card className="p-4 sm:p-5 space-y-4">
+        <div>
+          <h4 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+            <MapPin className="h-4 w-4 text-orange-600" />
+            Fixed Gate / Station Spots
+          </h4>
+          <p className="text-xs text-slate-500">
+            Pre-define Gate Spots so volunteers simply select their gate from a dropdown instead of typing it. Optionally assign a volunteer to auto-select their gate on login.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <Input
+            value={newGateName}
+            onChange={(e) => setNewGateName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                addGateStation();
+              }
+            }}
+            placeholder="e.g. Gate A - Main Hall"
+          />
+          <Select value={newGateVolunteerId} onChange={(e) => setNewGateVolunteerId(e.target.value)}>
+            <option value="">Optional: Auto-assign volunteer…</option>
+            {volunteers.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.name}
+              </option>
+            ))}
+          </Select>
+          <Button size="sm" variant="secondary" type="button" onClick={addGateStation}>
+            <Plus className="h-3.5 w-3.5" /> Add Gate Spot
+          </Button>
+        </div>
+
+        {gateStations.length > 0 ? (
+          <div className="space-y-2">
+            {gateStations.map((g) => (
+              <div
+                key={g.name}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-2 text-xs"
+              >
+                <span className="font-semibold text-slate-800">{g.name}</span>
+                <div className="flex items-center gap-2">
+                  <Select
+                    value={g.assignedVolunteerId || ''}
+                    onChange={(e) => updateGateVolunteer(g.name, e.target.value)}
+                    className="h-8 text-xs w-48"
+                  >
+                    <option value="">Any volunteer (manual pick)</option>
+                    {volunteers.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        Auto: {v.name}
+                      </option>
+                    ))}
+                  </Select>
+                  <button
+                    type="button"
+                    onClick={() => removeGateStation(g.name)}
+                    className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                    title="Remove Gate Spot"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-[11px] text-slate-400">
+            No fixed gate spots configured yet (volunteers will see a free-text gate input until you add spots and click Save Settings).
+          </p>
+        )}
       </Card>
 
       {/* 3. Custom "Add Person" Form Builder */}

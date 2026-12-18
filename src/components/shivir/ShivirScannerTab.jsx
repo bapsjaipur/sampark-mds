@@ -44,7 +44,35 @@ export default function ShivirScannerTab({
   }, [sessions, shivir]);
 
   const [selectedSessionId, setSelectedSessionId] = useState(activeSessionDefault);
+  const gateStations = useMemo(
+    () => (Array.isArray(shivir?.gateStations) ? shivir.gateStations : []),
+    [shivir?.gateStations]
+  );
+  const assignedGate = useMemo(() => {
+    if (!gateStations.length) return null;
+    const vId = volunteer?.id || volunteer?.uid;
+    const vName = String(volunteer?.name || '').trim().toLowerCase();
+    return (
+      gateStations.find(
+        (g) =>
+          (g.assignedVolunteerId && vId && g.assignedVolunteerId === vId) ||
+          (g.assignedVolunteerName && vName && g.assignedVolunteerName.trim().toLowerCase() === vName)
+      ) || null
+    );
+  }, [gateStations, volunteer?.id, volunteer?.uid, volunteer?.name]);
+
   const [gateName, setGateName] = useState(() => localStorage.getItem('mds_shivir_gate_name') || 'Gate A - Main Hall');
+
+  // Auto-select assigned Gate Spot (or first fixed Gate Spot if current gateName isn't in the list)
+  useEffect(() => {
+    if (assignedGate) {
+      setGateName(assignedGate.name);
+      return;
+    }
+    if (gateStations.length > 0 && !gateStations.some((g) => g.name === gateName)) {
+      setGateName(gateStations[0].name);
+    }
+  }, [assignedGate, gateStations, gateName]);
 
   useEffect(() => {
     if (!canManage && activeSessionDefault && selectedSessionId !== activeSessionDefault) {
@@ -579,13 +607,28 @@ export default function ShivirScannerTab({
 
           <div>
             <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              Gate / Station Name
+              {gateStations.length > 0 ? 'Gate / Station Spot' : 'Gate / Station Name'}
+              {assignedGate ? ' (Auto-Assigned)' : ''}
             </label>
-            <Input
-              value={gateName}
-              onChange={(e) => setGateName(e.target.value)}
-              placeholder="e.g. Gate A - Main Hall"
-            />
+            {gateStations.length > 0 ? (
+              <Select
+                value={gateName}
+                onChange={(e) => setGateName(e.target.value)}
+              >
+                {gateStations.map((g) => (
+                  <option key={g.name} value={g.name}>
+                    {g.name}
+                    {g.assignedVolunteerName ? ` (${g.assignedVolunteerName})` : ''}
+                  </option>
+                ))}
+              </Select>
+            ) : (
+              <Input
+                value={gateName}
+                onChange={(e) => setGateName(e.target.value)}
+                placeholder="e.g. Gate A - Main Hall"
+              />
+            )}
             {volunteer?.name && (
               <p className="mt-1 truncate text-[11px] text-slate-500">
                 Logged as: <strong className="text-slate-700">{effectiveGateName}</strong>
