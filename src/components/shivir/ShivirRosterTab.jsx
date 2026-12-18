@@ -20,6 +20,7 @@ import {
   clearShivirRoster,
   ensureRosterQrTokens,
   assignCardCodeToMember,
+  markRosterKitCollected,
   getQrPayload,
 } from '../../services/shivirService';
 import { saveShivirCache } from '../../lib/shivirOffline';
@@ -659,13 +660,16 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
                 {rosterCustomCols.map((c) => (
                   <th key={c} className="px-4 py-2.5 text-orange-700">{c}</th>
                 ))}
+                {shivir?.enableKitDistribution && (
+                  <th className="px-4 py-2.5">{shivir.kitLabel || 'Kit'}</th>
+                )}
                 <th className="px-4 py-2.5 text-right">Badge / Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filteredRoster.length === 0 ? (
                 <tr>
-                  <td colSpan={7 + rosterCustomCols.length} className="px-4 py-10 text-center text-slate-400">
+                  <td colSpan={7 + rosterCustomCols.length + (shivir?.enableKitDistribution ? 1 : 0)} className="px-4 py-10 text-center text-slate-400">
                     {roster.length === 0
                       ? 'No participants imported yet. Click "Import Excel / CSV" to upload your Shivir roster.'
                       : 'No matching participants found.'}
@@ -692,6 +696,33 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
                     {rosterCustomCols.map((c) => (
                       <td key={c} className="px-4 py-2.5 text-slate-600">{r.customFields?.[c] || '—'}</td>
                     ))}
+                    {shivir?.enableKitDistribution && (
+                      <td className="px-4 py-2.5">
+                        <button
+                          type="button"
+                          disabled={!canManage}
+                          onClick={async () => {
+                            if (!canManage) return;
+                            await markRosterKitCollected(shivir.id, r.uniqueId, {
+                              collected: !r.kitCollected,
+                              collectedBy: 'Admin Roster',
+                            });
+                            showToast({
+                              type: 'info',
+                              message: `${r.fullName}: ${!r.kitCollected ? 'Marked Collected' : 'Marked Pending'}`,
+                            });
+                          }}
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                            r.kitCollected
+                              ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
+                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                          }`}
+                          title={canManage ? 'Click to toggle collected status' : ''}
+                        >
+                          {r.kitCollected ? 'Collected' : 'Pending'}
+                        </button>
+                      </td>
+                    )}
                     <td className="px-4 py-2.5 text-right">
                       <div className="inline-flex items-center gap-1">
                         <Button

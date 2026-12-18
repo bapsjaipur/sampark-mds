@@ -31,6 +31,8 @@ export default function ShivirSettingsTab({ shivir }) {
   const tplRef = useRef(null);
 
   const [requireQrToken, setRequireQrToken] = useState(Boolean(shivir?.requireQrToken));
+  const [enableKitDistribution, setEnableKitDistribution] = useState(Boolean(shivir?.enableKitDistribution));
+  const [kitLabel, setKitLabel] = useState(shivir?.kitLabel || 'Shivir Kit / Coupon');
   const [status, setStatus] = useState(shivir?.status || 'active');
   const [venue, setVenue] = useState(shivir?.venue || '');
   const [sessionMode, setSessionMode] = useState(shivir?.sessionMode || 'auto');
@@ -57,6 +59,8 @@ export default function ShivirSettingsTab({ shivir }) {
 
   useEffect(() => {
     setRequireQrToken(Boolean(shivir?.requireQrToken));
+    setEnableKitDistribution(Boolean(shivir?.enableKitDistribution));
+    setKitLabel(shivir?.kitLabel || 'Shivir Kit / Coupon');
     setStatus(shivir?.status || 'active');
     setVenue(shivir?.venue || '');
     setSessionMode(shivir?.sessionMode || 'auto');
@@ -122,6 +126,8 @@ export default function ShivirSettingsTab({ shivir }) {
         status,
         venue: venue.trim(),
         requireQrToken,
+        enableKitDistribution,
+        kitLabel: kitLabel.trim() || 'Shivir Kit / Coupon',
         sessionMode,
         windowBeforeMins: Math.max(0, Number(windowBeforeMins) || 0),
         windowAfterMins: Math.max(0, Number(windowAfterMins) || 0),
@@ -190,6 +196,35 @@ export default function ShivirSettingsTab({ shivir }) {
               </span>
             </span>
           </label>
+        </div>
+
+        <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 space-y-2">
+          <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={enableKitDistribution}
+              onChange={(e) => setEnableKitDistribution(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span>
+              <strong className="flex items-center gap-1 text-slate-900">
+                Kit / Coupon / Seat Distribution Tracking (Optional)
+              </strong>
+              <span className="text-[11px] text-slate-500">
+                Enable only when needed to scan QRs for kit, food coupon, or batch/seat distribution and block duplicate collection.
+              </span>
+            </span>
+          </label>
+          {enableKitDistribution && (
+            <div className="pl-6 max-w-sm">
+              <label className="mb-1 block text-[11px] font-medium text-slate-600">Distribution Item Label</label>
+              <Input
+                value={kitLabel}
+                onChange={(e) => setKitLabel(e.target.value)}
+                placeholder="e.g. Shivir Kit / Food Coupon"
+              />
+            </div>
+          )}
         </div>
       </Card>
 

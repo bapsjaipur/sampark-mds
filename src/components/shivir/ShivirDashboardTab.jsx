@@ -2,7 +2,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import {
   Users, UserCheck, CalendarCheck, Percent, Search,
-  Check, Minus, UserX, Layers, MapPin, Filter, MessageCircle, GitCompare,
+  Check, Minus, UserX, Layers, MapPin, Filter, MessageCircle, GitCompare, Activity, PackageCheck,
 } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { Badge } from '../ui/Badge';
@@ -222,6 +222,50 @@ export default function ShivirDashboardTab({ shivir, shivirs = [], sessions, ros
     });
   }, [zoneOptions, roster, sessionFocus, activeSession, attendanceBySession, uniquePresentSet]);
 
+  // Gate-Wise Live Sync & Volunteer Leaderboard
+  const gateLeaderboard = useMemo(() => {
+    const targetSid = sessionFocus !== 'all' ? sessionFocus : activeSession?.id;
+    const cutoff5Min = Date.now() - 5 * 60 * 1000;
+    const map = new Map();
+    for (const a of mergedAttendance) {
+      if (targetSid && a.sessionId !== targetSid) continue;
+      const gName = String(a.gateName || 'Unassigned Gate').trim();
+      if (!map.has(gName)) {
+        map.set(gName, {
+          gateName: gName,
+          count: 0,
+          last5Min: 0,
+          offlineCount: 0,
+          volunteers: new Set(),
+          lastScanTs: 0,
+        });
+      }
+      const entry = map.get(gName);
+      entry.count += 1;
+      if (a._offline) entry.offlineCount += 1;
+      if (a.scannedBy) entry.volunteers.add(a.scannedBy);
+      const ts = a.clientTimestamp ? new Date(a.clientTimestamp).getTime() : 0;
+      if (ts >= cutoff5Min) entry.last5Min += 1;
+      if (ts > entry.lastScanTs) entry.lastScanTs = ts;
+    }
+    const list = Array.from(map.values())
+      .map((item) => ({
+        ...item,
+        volunteersList: Array.from(item.volunteers),
+        perMin: (item.last5Min / 5).toFixed(1),
+      }))
+      .sort((a, b) => b.count - a.count);
+    return list;
+  }, [mergedAttendance, sessionFocus, activeSession]);
+
+  // Optional Kit / Distribution Stats
+  const kitStats = useMemo(() => {
+    if (!shivir?.enableKitDistribution) return null;
+    const collected = roster.filter((r) => r.kitCollected).length;
+    const pct = roster.length ? Math.round((collected / roster.length) * 100) : 0;
+    return { collected, total: roster.length, pct, label: shivir.kitLabel || 'Shivir Kit / Coupon' };
+  }, [roster, shivir?.enableKitDistribution, shivir?.kitLabel]);
+
   const toggleMatrixAttendance = async (person, session, isCurrentlyPresent) => {
     if (!canMark) return;
     const uid = String(person.uniqueId).toUpperCase();
@@ -290,6 +334,31 @@ export default function ShivirDashboardTab({ shivir, shivirs = [], sessions, ros
           tone="sky"
         />
       </div>
+
+      {/* Optional Kit / Seat / Coupon Distribution Progress */}
+      {kitStats && (
+        <Card className="p-4 border-orange-200 bg-orange-50/40">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-orange-100 text-orange-700">
+                <PackageCheck className="h-4 w-4" />
+              </div>
+              <div>
+                <h4 className="text-sm font-semibold text-slate-900">{kitStats.label} Distribution</h4>
+                <p className="text-xs text-slate-500">
+                  {kitStats.collected} collected · {Math.max(0, kitStats.total - kitStats.collected)} remaining
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="h-2 w-32 overflow-hidden rounded-full bg-orange-100">
+                <div className="h-full bg-orange-600" style={{ width: `${kitStats.pct}%` }} />
+              </div>
+              <span className="text-sm font-bold text-orange-700">{kitStats.pct}%</span>
+            </div>
+          </div>
+        </Card>
+      )}
 
       {/* 2. Session-by-Session Breakdown */}
       <Card className="overflow-hidden">
@@ -409,6 +478,77 @@ export default function ShivirDashboardTab({ shivir, shivirs = [], sessions, ros
           </Card>
         </div>
       )}
+
+      {/* 3b. Gate-Wise Live Sync & Volunteer Leaderboard */}
+      <Card className="p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h4 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+              <Activity className="h-4 w-4 text-emerald-600" />
+              Gate-Wise Live Sync &amp; Volunteer Leaderboard
+            </h4>
+            <p className="text-[11px] text-slate-500">
+              Spot busy or slow queues during peak arrival. Click any gate to filter the attendance matrix below.
+            </p>
+          </div>
+          <span className="text-[11px] text-slate-400">
+            {gateLeaderboard.length} active gate(s)
+          </span>
+        </div>
+
+        {gateLeaderboard.length === 0 ? (
+          <p className="py-4 text-center text-xs text-slate-400">
+            No gate scans recorded yet for this session.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {gateLeaderboard.map((g, idx) => {
+              const topCount = gateLeaderboard[0]?.count || 1;
+              const barPct = Math.round((g.count / topCount) * 100);
+              const isSelected = gateFilter === g.gateName;
+              return (
+                <button
+                  key={g.gateName}
+                  type="button"
+                  onClick={() => setGateFilter((prev) => (prev === g.gateName ? 'all' : g.gateName))}
+                  className={cn(
+                    'rounded-xl border p-3 text-left transition-all',
+                    isSelected
+                      ? 'border-orange-500 bg-orange-50/70 ring-1 ring-orange-200'
+                      : 'border-slate-100 bg-slate-50/60 hover:border-slate-200 hover:bg-white'
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-900 text-[10px] font-bold text-white">
+                        {idx + 1}
+                      </span>
+                      <span className="truncate text-xs font-semibold text-slate-900">{g.gateName}</span>
+                    </div>
+                    <span className="shrink-0 text-sm font-bold text-emerald-700">{g.count}</span>
+                  </div>
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                    <div className="h-full rounded-full bg-emerald-500" style={{ width: `${barPct}%` }} />
+                  </div>
+                  <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
+                    <span className="truncate">
+                      {g.volunteersList.length ? g.volunteersList.join(', ') : 'Volunteer'}
+                    </span>
+                    <span className="shrink-0 font-medium text-slate-600">
+                      {g.perMin}/min · {g.lastScanTs ? new Date(g.lastScanTs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+                      {g.offlineCount > 0 && (
+                        <span className="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800">
+                          +{g.offlineCount} offline
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </Card>
 
       {/* 4. Multi-Level Filters + Individual Karyakar Matrix + Absentee Toggle */}
       <Card className="p-4 space-y-3">

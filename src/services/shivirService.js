@@ -54,6 +54,8 @@ export async function createShivir(data, actor) {
     description: String(data.description || '').trim(),
     status: data.status || 'active', // upcoming | active | completed
     requireQrToken: Boolean(data.requireQrToken),
+    enableKitDistribution: Boolean(data.enableKitDistribution),
+    kitLabel: String(data.kitLabel || 'Shivir Kit / Coupon').trim(),
     createdBy: actor?.uid || actor?.id || 'system',
     createdByName: actor?.name || 'Admin',
     createdAt: serverTimestamp(),
@@ -324,6 +326,17 @@ export async function addSingleRosterMember(shivirId, member, actor, { generateT
 export async function deleteRosterMember(shivirId, uniqueId) {
   const safeDocId = String(uniqueId).trim().toUpperCase().replace(/\//g, '_');
   await deleteDoc(doc(db, SHIVIRS_COL, shivirId, 'roster', safeDocId));
+}
+
+export async function markRosterKitCollected(shivirId, uniqueId, { collected = true, collectedBy = '', kitNote = '' } = {}) {
+  const safeDocId = String(uniqueId).trim().toUpperCase().replace(/\//g, '_');
+  await updateDoc(doc(db, SHIVIRS_COL, shivirId, 'roster', safeDocId), {
+    kitCollected: Boolean(collected),
+    kitCollectedAt: collected ? new Date().toISOString() : '',
+    kitCollectedBy: collected ? String(collectedBy || '').trim() : '',
+    ...(kitNote !== undefined ? { kitNote: String(kitNote || '').trim() } : {}),
+    updatedAt: serverTimestamp(),
+  });
 }
 
 /** Erase ALL imported roster members for a Shivir (chunked WriteBatch) */

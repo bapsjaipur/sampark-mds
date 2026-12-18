@@ -5,7 +5,7 @@ import { Html5Qrcode } from 'html5-qrcode';
 import {
   QrCode, Camera, CameraOff, Keyboard, CheckCircle2,
   AlertTriangle, XCircle, Search, WifiOff, RefreshCw, ShieldCheck, History, Eye,
-  Maximize2, X, Flashlight, SwitchCamera, Activity, Undo2,
+  Maximize2, X, Flashlight, SwitchCamera, Activity, Undo2, PackageCheck,
 } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -13,7 +13,7 @@ import { Badge } from '../ui/Badge';
 import { Input, Select } from '../ui/Input';
 import Modal from '../ui/Modal';
 import { confirmDialog } from '../ui/ConfirmHost';
-import { markShivirAttendance, unmarkShivirAttendance } from '../../services/shivirService';
+import { markShivirAttendance, unmarkShivirAttendance, markRosterKitCollected } from '../../services/shivirService';
 import {
   playSuccessBeep,
   playDuplicateBeep,
@@ -70,6 +70,13 @@ export default function ShivirScannerTab({
   const [torchOn, setTorchOn] = useState(false);
   const [autoNextScan, setAutoNextScan] = useState(false);
   const [scanLocked, setScanLocked] = useState(false);
+  const [scanMode, setScanMode] = useState('attendance'); // 'attendance' | 'kit'
+  const kitEnabled = Boolean(shivir?.enableKitDistribution);
+  const kitLabel = shivir?.kitLabel || 'Shivir Kit / Coupon';
+
+  useEffect(() => {
+    if (!kitEnabled && scanMode !== 'attendance') setScanMode('attendance');
+  }, [kitEnabled, scanMode]);
   const qrInstanceRef = useRef(null);
   const lastScanRef = useRef({ code: '', time: 0 });
   const autoNextScanRef = useRef(autoNextScan);
@@ -234,6 +241,40 @@ export default function ShivirScannerTab({
       const uid = String(person.uniqueId || person.id).trim().toUpperCase();
       setLastScannedPerson(person);
 
+      // 1c. Optional Kit / Seat / Coupon Distribution Mode
+      if (kitEnabled && scanMode === 'kit') {
+        if (person.kitCollected) {
+          playDuplicateBeep();
+          const ts = person.kitCollectedAt
+            ? new Date(person.kitCollectedAt).toLocaleTimeString()
+            : 'Earlier';
+          setFeedback({
+            state: 'duplicate',
+            title: `Already Collected (${kitLabel}): ${person.fullName}`,
+            subtitle: `${uid} · ${person.mandal || '—'}${person.sevaRole ? ` · ${person.sevaRole}` : ''}`,
+            meta: `Issued at ${ts}${person.kitCollectedBy ? ` (${person.kitCollectedBy})` : ''}`,
+            time: new Date().toLocaleTimeString(),
+          });
+          lockIfManualNext();
+          return;
+        }
+        playSuccessBeep();
+        await markRosterKitCollected(shivir.id, uid, {
+          collected: true,
+          collectedBy: effectiveGateName,
+        });
+        setFeedback({
+          state: 'success',
+          kitUndoUid: uid,
+          title: `${kitLabel} Issued: ${person.fullName}`,
+          subtitle: `${uid} · ${person.mandal || '—'}${person.sevaRole ? ` · ${person.sevaRole}` : ''}`,
+          meta: `Marked collected at ${effectiveGateName}`,
+          time: new Date().toLocaleTimeString(),
+        });
+        lockIfManualNext();
+        return;
+      }
+
       // 2. Duplicate Check for the Selected Session
       const existing = sessionAttendanceMap.get(uid);
       if (existing) {
@@ -288,7 +329,7 @@ export default function ShivirScannerTab({
         ...prev.slice(0, 14),
       ]);
     },
-    [selectedSessionId, effectiveGateName, rosterMap, cardCodeMap, sessionAttendanceMap, sessions, shivir, canManage, volunteer]
+    [selectedSessionId, effectiveGateName, rosterMap, cardCodeMap, sessionAttendanceMap, sessions, shivir, canManage, volunteer, kitEnabled, scanMode, kitLabel]
   );
 
   const handleUndoAttendance = useCallback(
@@ -593,6 +634,41 @@ export default function ShivirScannerTab({
           </div>
         </div>
 
+        {kitEnabled && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-orange-200 bg-orange-50/60 px-3 py-2">
+            <span className="flex items-center gap-1.5 text-xs font-medium text-orange-900">
+              <PackageCheck className="h-4 w-4 text-orange-600" />
+              Scanner Mode:
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setScanMode('attendance')}
+                className={cn(
+                  'rounded-md px-2.5 py-1 text-xs font-semibold transition-colors',
+                  scanMode === 'attendance'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white text-slate-600 hover:bg-slate-100'
+                )}
+              >
+                Session Attendance
+              </button>
+              <button
+                type="button"
+                onClick={() => setScanMode('kit')}
+                className={cn(
+                  'rounded-md px-2.5 py-1 text-xs font-semibold transition-colors',
+                  scanMode === 'kit'
+                    ? 'bg-orange-600 text-white'
+                    : 'bg-white text-slate-600 hover:bg-slate-100'
+                )}
+              >
+                {kitLabel} Counter
+              </button>
+            </div>
+          </div>
+        )}
+
         {!windowStatus.isOpen && (
           <div
             className={cn(
@@ -654,11 +730,18 @@ export default function ShivirScannerTab({
                     Next Scan →
                   </Button>
                 )}
-                {feedback.state === 'success' && feedback.uniqueId && (
+                {feedback.state === 'success' && (feedback.uniqueId || feedback.kitUndoUid) && (
                   <Button
                     size="sm"
                     variant="secondary"
-                    onClick={() => handleUndoAttendance(feedback.uniqueId)}
+                    onClick={async () => {
+                      if (feedback.kitUndoUid) {
+                        await markRosterKitCollected(shivir.id, feedback.kitUndoUid, { collected: false });
+                        setFeedback(null);
+                      } else {
+                        handleUndoAttendance(feedback.uniqueId);
+                      }
+                    }}
                     title="Undo accidental mark"
                   >
                     <Undo2 className="h-3.5 w-3.5 text-rose-600" /> Undo
