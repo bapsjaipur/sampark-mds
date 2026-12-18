@@ -3,12 +3,14 @@
 // Generates an illustrative, color-coded Landscape PDF for circulation to
 // Management, Speakers, Light Cabin, AV Playback Cabin, Sound, and Stage teams.
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef } from 'react';
+import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
   Plus, Edit2, Trash2, Printer, Clock, Lightbulb,
   MonitorPlay, Volume2, Users, Mic, ListOrdered, GripVertical, ArrowUp, ArrowDown, Sparkles,
+  FileSpreadsheet, Upload, Download,
 } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -19,6 +21,7 @@ import {
   saveShivirAgendaItem,
   deleteShivirAgendaItem,
   saveShivirAgendaBatch,
+  clearShivirAgenda,
 } from '../../services/shivirService';
 import { useToast } from '../../contexts/ToastContext';
 import { confirmDialog } from '../ui/ConfirmHost';
@@ -96,8 +99,70 @@ function minsToTime(total) {
   return `${h}:${m}`;
 }
 
+function parseExcelTime(val) {
+  if (val === null || val === undefined || val === '') return '';
+  if (typeof val === 'number' && !Number.isNaN(val)) {
+    const frac = val % 1;
+    const totalMins = Math.round(frac * 1440);
+    return minsToTime(totalMins);
+  }
+  const s = String(val).trim();
+  const ampm = s.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)$/i);
+  if (ampm) {
+    let h = Number(ampm[1]);
+    const m = Number(ampm[2]);
+    const mer = ampm[3].toUpperCase();
+    if (mer === 'PM' && h < 12) h += 12;
+    if (mer === 'AM' && h === 12) h = 0;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
+  const hm = s.match(/^(\d{1,2}):(\d{2})/);
+  if (hm) {
+    return `${String(Number(hm[1])).padStart(2, '0')}:${hm[2]}`;
+  }
+  return s;
+}
+
+function mapExcelRowToCue(rawRow, idx) {
+  const norm = {};
+  for (const [k, v] of Object.entries(rawRow || {})) {
+    const key = String(k || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    norm[key] = v;
+  }
+  const pick = (...keys) => {
+    for (const k of keys) {
+      if (norm[k] !== undefined && norm[k] !== null && String(norm[k]).trim() !== '') {
+        return String(norm[k]).trim();
+      }
+    }
+    return '';
+  };
+  const pickRaw = (...keys) => {
+    for (const k of keys) {
+      if (norm[k] !== undefined && norm[k] !== null && norm[k] !== '') return norm[k];
+    }
+    return '';
+  };
+
+  return {
+    eventDay: pick('eventday', 'day', 'date') || 'Day 1',
+    sessionId: pick('sessionid', 'session', 'sessioncode'),
+    startTime: parseExcelTime(pickRaw('starttime', 'start', 'from', 'timefrom')),
+    endTime: parseExcelTime(pickRaw('endtime', 'end', 'to', 'timeto')),
+    title: pick('segmenttitle', 'title', 'segment', 'program', 'topic', 'agendaitem', 'cue'),
+    speaker: pick('speakerlead', 'speaker', 'lead', 'anchor', 'mc', 'presenter'),
+    lightCue: pick('lightcabincue', 'lightcue', 'light', 'lighting', 'lights'),
+    avCue: pick('avplaybackcue', 'avcue', 'av', 'playback', 'video', 'led', 'ppt'),
+    soundCue: pick('soundmiccue', 'soundcue', 'sound', 'audio', 'mic', 'mics'),
+    stageCue: pick('stagevolunteerscue', 'stagecue', 'stage', 'volunteers', 'props'),
+    notes: pick('managementnotes', 'notes', 'note', 'remarks', 'remark'),
+    order: Number(pick('order', 'sr', 'srno', 'seq')) || idx + 1,
+  };
+}
+
 export default function ShivirAgendaTab({ shivir, sessions, agenda, canManage }) {
   const { showToast } = useToast();
+  const fileInputRef = useRef(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -106,6 +171,9 @@ export default function ShivirAgendaTab({ shivir, sessions, agenda, canManage })
   const [autoShiftTime, setAutoShiftTime] = useState(true);
   const [draggedId, setDraggedId] = useState(null);
   const [tplKey, setTplKey] = useState('');
+  const [importPreview, setImportPreview] = useState(null);
+  const [importMode, setImportMode] = useState('append'); // 'append' | 'replace'
+  const [importing, setImporting] = useState(false);
 
   const daysList = useMemo(() => {
     const s = new Set(agenda.map((a) => a.eventDay).filter(Boolean));
@@ -386,6 +454,120 @@ export default function ShivirAgendaTab({ shivir, sessions, agenda, canManage })
     showToast({ type: 'success', message: 'Generated illustrative Agenda & Cue Sheet PDF.' });
   };
 
+  const downloadSampleAgendaExcel = () => {
+    const sampleRows = AGENDA_TEMPLATES.inaugural.items.map((it, idx) => ({
+      'Order': idx + 1,
+      'Event Day': it.eventDay,
+      'Session ID': sessions[0]?.sessionId || 'S1',
+      'Start Time': it.startTime,
+      'End Time': it.endTime,
+      'Segment / Title': it.title,
+      'Speaker / Lead': it.speaker,
+      'Light Cabin Cue': it.lightCue,
+      'AV / Playback Cue': it.avCue,
+      'Sound / Mic Cue': it.soundCue,
+      'Stage / Volunteers Cue': it.stageCue,
+      'Management Notes': idx === 0 ? 'Doors open 15 mins prior' : '',
+    }));
+    const instructions = [
+      { Field: 'Event Day', Format: 'e.g. Day 1, Day 2', Notes: 'Used to group and filter multi-day Shivir schedules.' },
+      { Field: 'Session ID', Format: 'e.g. S1, S2 (optional)', Notes: 'Links the cue to a Shivir session.' },
+      { Field: 'Start Time / End Time', Format: 'HH:MM (24h) or Excel Time', Notes: 'e.g. 09:00 or 9:00 AM — auto-parsed on import.' },
+      { Field: 'Segment / Title', Format: 'Required text', Notes: 'Rows without a Segment / Title are skipped.' },
+      { Field: 'Cabin Cues', Format: 'Light, AV, Sound, Stage', Notes: 'Leave blank if a department has no cue for that segment.' },
+    ];
+    const wb = XLSX.utils.book_new();
+    const ws1 = XLSX.utils.json_to_sheet(sampleRows);
+    ws1['!cols'] = [
+      { wch: 7 }, { wch: 11 }, { wch: 11 }, { wch: 11 }, { wch: 11 },
+      { wch: 28 }, { wch: 20 }, { wch: 28 }, { wch: 30 }, { wch: 26 }, { wch: 28 }, { wch: 24 },
+    ];
+    const ws2 = XLSX.utils.json_to_sheet(instructions);
+    ws2['!cols'] = [{ wch: 22 }, { wch: 26 }, { wch: 52 }];
+    XLSX.utils.book_append_sheet(wb, ws1, 'Agenda_Cue_Sheet');
+    XLSX.utils.book_append_sheet(wb, ws2, 'Instructions');
+    XLSX.writeFile(wb, `Shivir_Agenda_CueSheet_Sample.xlsx`);
+    showToast({ type: 'success', message: 'Downloaded sample Agenda & Cue Sheet Excel template.' });
+  };
+
+  const exportAgendaExcel = () => {
+    if (!sortedAgenda.length) return;
+    const rows = sortedAgenda.map((a, idx) => ({
+      'Order': idx + 1,
+      'Event Day': a.eventDay || 'Day 1',
+      'Session ID': a.sessionId || '',
+      'Start Time': a.startTime || '',
+      'End Time': a.endTime || '',
+      'Segment / Title': a.title || '',
+      'Speaker / Lead': a.speaker || '',
+      'Light Cabin Cue': a.lightCue || '',
+      'AV / Playback Cue': a.avCue || '',
+      'Sound / Mic Cue': a.soundCue || '',
+      'Stage / Volunteers Cue': a.stageCue || '',
+      'Management Notes': a.notes || '',
+    }));
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws['!cols'] = [
+      { wch: 7 }, { wch: 11 }, { wch: 11 }, { wch: 11 }, { wch: 11 },
+      { wch: 28 }, { wch: 20 }, { wch: 28 }, { wch: 30 }, { wch: 26 }, { wch: 28 }, { wch: 24 },
+    ];
+    XLSX.utils.book_append_sheet(wb, ws, 'Agenda_Cue_Sheet');
+    XLSX.writeFile(wb, `Shivir_${shivir?.year || ''}_Agenda_CueSheet.xlsx`);
+    showToast({ type: 'success', message: `Exported ${rows.length} agenda cue(s) to Excel.` });
+  };
+
+  const handleAgendaExcelFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array' });
+      const sheetName = wb.SheetNames[0];
+      const rawRows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { defval: '' });
+      const parsed = rawRows
+        .map((r, idx) => mapExcelRowToCue(r, idx))
+        .filter((c) => c.title);
+      if (!parsed.length) {
+        showToast({
+          type: 'error',
+          message: 'No valid cue rows found. Ensure a "Segment / Title" (or "Title") column is filled.',
+        });
+        return;
+      }
+      setImportMode(agenda.length > 0 ? 'append' : 'replace');
+      setImportPreview({ fileName: file.name, rows: parsed });
+    } catch (err) {
+      showToast({ type: 'error', message: err?.message || 'Could not read Excel file.' });
+    }
+  };
+
+  const confirmImportAgenda = async () => {
+    if (!importPreview?.rows?.length) return;
+    setImporting(true);
+    try {
+      if (importMode === 'replace' && agenda.length > 0) {
+        await clearShivirAgenda(shivir.id);
+      }
+      const startOrder = importMode === 'replace' ? 1 : agenda.length + 1;
+      const items = importPreview.rows.map((r, idx) => ({
+        ...r,
+        order: startOrder + idx,
+      }));
+      await saveShivirAgendaBatch(shivir.id, items);
+      showToast({
+        type: 'success',
+        message: `Imported ${items.length} agenda cue(s) (${importMode === 'replace' ? 'replaced existing' : 'appended'}).`,
+      });
+      setImportPreview(null);
+    } catch (err) {
+      showToast({ type: 'error', message: err?.message || 'Failed to import agenda cues.' });
+    } finally {
+      setImporting(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       {/* Top Controls */}
@@ -411,8 +593,27 @@ export default function ShivirAgendaTab({ shivir, sessions, agenda, canManage })
               <Printer className="h-3.5 w-3.5" />
               Print Illustrative PDF
             </Button>
+            <Button size="sm" variant="secondary" onClick={exportAgendaExcel} disabled={!sortedAgenda.length}>
+              <Download className="h-3.5 w-3.5 text-emerald-600" />
+              Export Excel
+            </Button>
             {canManage && (
               <>
+                <Button size="sm" variant="secondary" onClick={downloadSampleAgendaExcel} title="Download Sample Excel Template">
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-sky-600" />
+                  Sample Excel
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => fileInputRef.current?.click()}>
+                  <Upload className="h-3.5 w-3.5 text-orange-600" />
+                  Import Excel
+                </Button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  onChange={handleAgendaExcelFile}
+                  className="hidden"
+                />
                 <Select
                   value={tplKey}
                   onChange={(e) => handleLoadTemplate(e.target.value)}
@@ -701,6 +902,87 @@ export default function ShivirAgendaTab({ shivir, sessions, agenda, canManage })
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Excel Import Preview Modal */}
+      <Modal
+        open={Boolean(importPreview)}
+        onClose={() => setImportPreview(null)}
+        title={`Import Agenda from Excel (${importPreview?.rows?.length || 0} cues)`}
+        size="xl"
+      >
+        {importPreview && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+              <span>
+                File: <strong className="text-slate-900">{importPreview.fileName}</strong> ·{' '}
+                <strong className="text-emerald-700">{importPreview.rows.length}</strong> valid cue(s) parsed
+              </span>
+              {agenda.length > 0 && (
+                <div className="flex items-center gap-3">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-slate-700">
+                    <input
+                      type="radio"
+                      name="agendaImportMode"
+                      checked={importMode === 'append'}
+                      onChange={() => setImportMode('append')}
+                    />
+                    Append to Existing ({agenda.length})
+                  </label>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-rose-700">
+                    <input
+                      type="radio"
+                      name="agendaImportMode"
+                      checked={importMode === 'replace'}
+                      onChange={() => setImportMode('replace')}
+                    />
+                    Replace All Existing
+                  </label>
+                </div>
+              )}
+            </div>
+
+            <div className="max-h-72 overflow-auto rounded-lg border border-slate-200">
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 bg-slate-100 text-[10px] uppercase text-slate-600">
+                  <tr>
+                    <th className="px-2.5 py-2">Day</th>
+                    <th className="px-2.5 py-2">Time</th>
+                    <th className="px-2.5 py-2">Segment / Title</th>
+                    <th className="px-2.5 py-2">Speaker</th>
+                    <th className="px-2.5 py-2">Light</th>
+                    <th className="px-2.5 py-2">AV</th>
+                    <th className="px-2.5 py-2">Sound</th>
+                    <th className="px-2.5 py-2">Stage</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {importPreview.rows.map((r, i) => (
+                    <tr key={i}>
+                      <td className="px-2.5 py-1.5 whitespace-nowrap">{r.eventDay}</td>
+                      <td className="px-2.5 py-1.5 whitespace-nowrap font-mono">{r.startTime || '—'}–{r.endTime || '—'}</td>
+                      <td className="px-2.5 py-1.5 font-medium text-slate-900">{r.title}</td>
+                      <td className="px-2.5 py-1.5 text-slate-600">{r.speaker || '—'}</td>
+                      <td className="px-2.5 py-1.5 text-amber-800">{r.lightCue || '—'}</td>
+                      <td className="px-2.5 py-1.5 text-sky-800">{r.avCue || '—'}</td>
+                      <td className="px-2.5 py-1.5 text-purple-800">{r.soundCue || '—'}</td>
+                      <td className="px-2.5 py-1.5 text-emerald-800">{r.stageCue || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+              <Button type="button" variant="secondary" onClick={() => setImportPreview(null)}>
+                Cancel
+              </Button>
+              <Button type="button" variant="accent" onClick={confirmImportAgenda} disabled={importing}>
+                {importing ? 'Importing…' : `Import ${importPreview.rows.length} Cue(s)`}
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

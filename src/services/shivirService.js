@@ -401,6 +401,20 @@ export async function deleteShivirAgendaItem(shivirId, itemId) {
   await deleteDoc(doc(db, SHIVIRS_COL, shivirId, 'agenda', itemId));
 }
 
+export async function clearShivirAgenda(shivirId) {
+  const snap = await getDocs(collection(db, SHIVIRS_COL, shivirId, 'agenda'));
+  if (snap.empty) return 0;
+  const CHUNK = 400;
+  for (let i = 0; i < snap.docs.length; i += CHUNK) {
+    const batch = writeBatch(db);
+    for (const d of snap.docs.slice(i, i + CHUNK)) {
+      batch.delete(d.ref);
+    }
+    await batch.commit();
+  }
+  return snap.docs.length;
+}
+
 /** Batch-save multiple agenda items (used by Templates & Drag-to-Reorder with time adjustment) */
 export async function saveShivirAgendaBatch(shivirId, items) {
   const batch = writeBatch(db);
