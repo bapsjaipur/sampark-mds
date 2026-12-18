@@ -554,8 +554,15 @@ export default function ShivirScannerTab({
       .slice(0, 8);
   }, [roster, lookupQuery]);
 
+  const [nowTick, setNowTick] = useState(() => new Date());
   const currentSession = sessions.find((s) => s.id === selectedSessionId);
-  const windowStatus = getSessionWindowStatus(currentSession, shivir);
+  const windowStatus = getSessionWindowStatus(currentSession, shivir, nowTick);
+
+  useEffect(() => {
+    if (windowStatus.state !== 'upcoming') return undefined;
+    const id = setInterval(() => setNowTick(new Date()), 1000);
+    return () => clearInterval(id);
+  }, [windowStatus.state]);
 
   const sessionHistory = useMemo(() => {
     const q = historySearch.trim().toLowerCase();
@@ -743,6 +750,11 @@ export default function ShivirScannerTab({
                 ? `Window Status: ${windowStatus.label} — Admin Override Active (you can mark anytime).`
                 : `Attendance Window Closed (${windowStatus.label}) — Only Shivir Admin can mark attendance right now.`}
             </span>
+            {windowStatus.state === 'upcoming' && windowStatus.countdown && (
+              <span className="inline-flex items-center gap-1.5 rounded-md bg-white/80 px-2.5 py-1 font-mono text-[11px] font-bold text-rose-900 ring-1 ring-rose-200">
+                Starts in: {windowStatus.countdown}
+              </span>
+            )}
           </div>
         )}
 

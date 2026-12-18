@@ -17,6 +17,17 @@ function formatShortTime(date) {
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+export function formatCountdown(ms) {
+  const totalSecs = Math.max(0, Math.floor(ms / 1000));
+  const days = Math.floor(totalSecs / 86400);
+  const hours = Math.floor((totalSecs % 86400) / 3600);
+  const mins = Math.floor((totalSecs % 3600) / 60);
+  const secs = totalSecs % 60;
+  if (days > 0) return `${days}d ${hours}h ${mins}m ${secs}s`;
+  if (hours > 0) return `${hours}h ${mins}m ${secs}s`;
+  return `${mins}m ${secs}s`;
+}
+
 /**
  * Computes the attendance window for a Shivir session.
  * - Opens `windowBeforeMins` (default 30) before `startTime`
@@ -58,11 +69,14 @@ export function getSessionWindowStatus(session, shivir, now = new Date()) {
   const closeAt = new Date(endDt.getTime() + (afterMins + delayMins) * 60 * 1000);
 
   if (now < openAt) {
-    const minsUntil = Math.ceil((openAt.getTime() - now.getTime()) / 60000);
+    const diffMs = openAt.getTime() - now.getTime();
+    const countdown = formatCountdown(diffMs);
     return {
       isOpen: false,
       state: 'upcoming',
-      label: `Opens at ${formatShortTime(openAt)} (in ${minsUntil}m)`,
+      label: `Opens at ${formatShortTime(openAt)} (${countdown} left)`,
+      countdown,
+      sessionStartAt: startDt,
       openAt,
       closeAt,
     };
@@ -73,6 +87,7 @@ export function getSessionWindowStatus(session, shivir, now = new Date()) {
       isOpen: false,
       state: 'closed',
       label: `Closed at ${formatShortTime(closeAt)}`,
+      sessionStartAt: startDt,
       openAt,
       closeAt,
     };
@@ -82,6 +97,7 @@ export function getSessionWindowStatus(session, shivir, now = new Date()) {
     isOpen: true,
     state: 'open',
     label: `Open until ${formatShortTime(closeAt)}`,
+    sessionStartAt: startDt,
     openAt,
     closeAt,
   };
