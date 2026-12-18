@@ -47,10 +47,17 @@ export default function ShivirScannerTab({
   const [gateName, setGateName] = useState(() => localStorage.getItem('mds_shivir_gate_name') || 'Gate A - Main Hall');
 
   useEffect(() => {
-    if (!selectedSessionId && activeSessionDefault) {
+    if (!canManage && activeSessionDefault && selectedSessionId !== activeSessionDefault) {
+      setSelectedSessionId(activeSessionDefault);
+    } else if (!selectedSessionId && activeSessionDefault) {
       setSelectedSessionId(activeSessionDefault);
     }
-  }, [activeSessionDefault, selectedSessionId]);
+  }, [activeSessionDefault, selectedSessionId, canManage]);
+
+  const effectiveGateName = useMemo(
+    () => (volunteer?.name ? `${gateName.trim() || 'Gate'} · ${volunteer.name}` : gateName),
+    [gateName, volunteer?.name]
+  );
 
   useEffect(() => {
     localStorage.setItem('mds_shivir_gate_name', gateName);
@@ -61,8 +68,30 @@ export default function ShivirScannerTab({
   const [cameraError, setCameraError] = useState('');
   const [facingMode, setFacingMode] = useState('environment');
   const [torchOn, setTorchOn] = useState(false);
+  const [autoNextScan, setAutoNextScan] = useState(false);
+  const [scanLocked, setScanLocked] = useState(false);
   const qrInstanceRef = useRef(null);
   const lastScanRef = useRef({ code: '', time: 0 });
+  const autoNextScanRef = useRef(autoNextScan);
+  const scanLockedRef = useRef(scanLocked);
+
+  useEffect(() => {
+    autoNextScanRef.current = autoNextScan;
+    if (autoNextScan) {
+      scanLockedRef.current = false;
+      setScanLocked(false);
+    }
+  }, [autoNextScan]);
+
+  useEffect(() => {
+    scanLockedRef.current = scanLocked;
+  }, [scanLocked]);
+
+  const handleNextScan = useCallback(() => {
+    scanLockedRef.current = false;
+    setScanLocked(false);
+    lastScanRef.current = { code: '', time: 0 };
+  }, []);
 
   // Manual / USB 2D Scanner Input
   const [manualId, setManualId] = useState('');
@@ -163,6 +192,13 @@ export default function ShivirScannerTab({
         person = rosterMap.get(lookupId);
       }
 
+      const lockIfManualNext = () => {
+        if (entryMethod === 'QR' && !autoNextScanRef.current) {
+          scanLockedRef.current = true;
+          setScanLocked(true);
+        }
+      };
+
       if (!person) {
         playErrorBuzz();
         setLastScannedPerson(null);
@@ -172,6 +208,7 @@ export default function ShivirScannerTab({
           subtitle: 'Not found in Master Roster or not activated. Direct to Help Desk.',
           time: new Date().toLocaleTimeString(),
         });
+        lockIfManualNext();
         return;
       }
 
@@ -190,6 +227,7 @@ export default function ShivirScannerTab({
           subtitle: 'Secret QR Token missing or invalid (possible third-party QR). Verify at Help Desk.',
           time: new Date().toLocaleTimeString(),
         });
+        lockIfManualNext();
         return;
       }
 
@@ -210,6 +248,7 @@ export default function ShivirScannerTab({
           meta: `First scanned at ${ts} (${existing.gateName || 'Gate'})`,
           time: new Date().toLocaleTimeString(),
         });
+        lockIfManualNext();
         return;
       }
 
@@ -219,7 +258,7 @@ export default function ShivirScannerTab({
         shivirId: shivir.id,
         sessionId: selectedSessionId,
         uniqueId: uid,
-        gateName,
+        gateName: effectiveGateName,
         entryMethod,
         scannedBy: volunteer?.name || 'Gate Volunteer',
       });
@@ -232,9 +271,10 @@ export default function ShivirScannerTab({
         meta:
           result.status === 'queued_offline'
             ? 'Saved Locally (Offline Queue — will auto-sync)'
-            : `Logged to ${selectedSessionId} · ${gateName}`,
+            : `Logged to ${selectedSessionId} · ${effectiveGateName}`,
         time: new Date().toLocaleTimeString(),
       });
+      lockIfManualNext();
 
       setRecentScans((prev) => [
         {
@@ -248,7 +288,7 @@ export default function ShivirScannerTab({
         ...prev.slice(0, 14),
       ]);
     },
-    [selectedSessionId, gateName, rosterMap, cardCodeMap, sessionAttendanceMap, sessions, shivir, canManage, volunteer]
+    [selectedSessionId, effectiveGateName, rosterMap, cardCodeMap, sessionAttendanceMap, sessions, shivir, canManage, volunteer]
   );
 
   const handleUndoAttendance = useCallback(
@@ -307,6 +347,7 @@ export default function ShivirScannerTab({
           },
         },
         (decodedText) => {
+          if (scanLockedRef.current) return;
           const now = Date.now();
           const code = String(decodedText || '').trim().toUpperCase();
           if (lastScanRef.current.code === code && now - lastScanRef.current.time < 2500) {
@@ -393,6 +434,7 @@ export default function ShivirScannerTab({
             },
           },
           (decodedText) => {
+            if (scanLockedRef.current) return;
             const now = Date.now();
             const code = String(decodedText || '').trim().toUpperCase();
             if (lastScanRef.current.code === code && now - lastScanRef.current.time < 2500) return;
@@ -474,11 +516,12 @@ export default function ShivirScannerTab({
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
           <div>
             <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              Active Session (Locked)
+              {canManage ? 'Active Session (Admin Select)' : 'Active Session (Auto-Locked by Schedule)'}
             </label>
             <Select
               value={selectedSessionId}
               onChange={(e) => setSelectedSessionId(e.target.value)}
+              disabled={!canManage}
             >
               {sessions.length === 0 ? (
                 <option value="">No sessions configured</option>
@@ -502,6 +545,11 @@ export default function ShivirScannerTab({
               onChange={(e) => setGateName(e.target.value)}
               placeholder="e.g. Gate A - Main Hall"
             />
+            {volunteer?.name && (
+              <p className="mt-1 truncate text-[11px] text-slate-500">
+                Logged as: <strong className="text-slate-700">{effectiveGateName}</strong>
+              </p>
+            )}
           </div>
 
           <div className="flex items-end justify-between gap-2">
@@ -601,6 +649,11 @@ export default function ShivirScannerTab({
             <div className="flex items-center justify-between gap-2">
               <p className="text-base font-bold">{feedback.title}</p>
               <div className="flex items-center gap-2">
+                {scanLocked && (
+                  <Button size="sm" variant="accent" onClick={handleNextScan}>
+                    Next Scan →
+                  </Button>
+                )}
                 {feedback.state === 'success' && feedback.uniqueId && (
                   <Button
                     size="sm"
@@ -629,7 +682,16 @@ export default function ShivirScannerTab({
               <QrCode className="h-4 w-4 text-orange-600" />
               <h4 className="text-sm font-semibold text-slate-900">Camera QR Scanner</h4>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={autoNextScan}
+                  onChange={(e) => setAutoNextScan(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded accent-orange-600"
+                />
+                Auto Next Scan
+              </label>
               {cameraActive && (
                 <>
                   <Button size="sm" variant={torchOn ? 'accent' : 'secondary'} onClick={toggleTorch} title="Toggle Flashlight">
@@ -922,7 +984,7 @@ export default function ShivirScannerTab({
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <p className="truncate text-xs font-bold text-orange-400">
-                    {currentSession?.sessionId || 'Session'} · {gateName}
+                    {currentSession?.sessionId || 'Session'} · {effectiveGateName}
                   </p>
                   <p className="text-[11px] text-slate-400">
                     Headcount: <strong className="text-white">{sessionAttendanceMap.size}</strong>/{roster.length} ·{' '}
@@ -931,6 +993,14 @@ export default function ShivirScannerTab({
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setAutoNextScan((v) => !v)}
+                    title="Toggle Auto Next Scan"
+                    className={`rounded-lg px-2 py-1 text-[11px] font-semibold ${autoNextScan ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}
+                  >
+                    Auto: {autoNextScan ? 'ON' : 'OFF'}
+                  </button>
                   <button
                     type="button"
                     onClick={toggleTorch}
@@ -989,6 +1059,15 @@ export default function ShivirScannerTab({
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-sm font-bold">{feedback.title}</p>
                     <div className="flex items-center gap-1.5">
+                      {scanLocked && (
+                        <button
+                          type="button"
+                          onClick={handleNextScan}
+                          className="inline-flex items-center gap-1 rounded bg-orange-600 px-2.5 py-1 text-xs font-bold text-white shadow-sm hover:bg-orange-500"
+                        >
+                          Next Scan →
+                        </button>
+                      )}
                       {feedback.state === 'success' && feedback.uniqueId && (
                         <button
                           type="button"

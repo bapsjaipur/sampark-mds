@@ -6,7 +6,7 @@ import BulkIdCardStudioModal from './BulkIdCardStudioModal';
 import QrStickerStudioModal from './QrStickerStudioModal';
 import {
   Upload, FileSpreadsheet, Download, UserPlus, Search,
-  Trash2, QrCode, AlertTriangle, CheckCircle2, Printer, Link2, Shield,
+  Trash2, QrCode, AlertTriangle, CheckCircle2, Printer, Link2, Shield, Edit2,
 } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -65,8 +65,9 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
   const [colMapping, setColMapping] = useState({});
   const [importing, setImporting] = useState(false);
 
-  // Single Walk-in Modal
+  // Single Walk-in / Edit Person Modal
   const [addOpen, setAddOpen] = useState(false);
+  const [editingMemberId, setEditingMemberId] = useState(null);
   const [newMember, setNewMember] = useState({
     uniqueId: '',
     fullName: '',
@@ -404,6 +405,64 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
     }
   };
 
+  const exportRosterExcel = () => {
+    if (!roster.length) {
+      showToast({ type: 'info', message: 'Roster is empty.' });
+      return;
+    }
+    const rows = roster.map((r) => {
+      const out = {
+        Unique_ID: r.uniqueId,
+        Full_Name: r.fullName,
+        Mandal: r.mandal || '',
+        Zone_Kshetra: r.zoneKshetra || '',
+        Seva_Role: r.sevaRole || '',
+        Mobile_No: r.mobileNo || '',
+        Status: r.status || 'Confirmed',
+        Active_Card_Code: r.activeCardCode || '',
+      };
+      for (const col of rosterCustomCols) {
+        out[col] = r.customFields?.[col] || '';
+      }
+      return out;
+    });
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Shivir_Roster');
+    XLSX.writeFile(wb, `Shivir_${shivir?.year || ''}_Roster_Database.xlsx`);
+    showToast({ type: 'success', message: `Exported ${roster.length} roster records to Excel.` });
+  };
+
+  const openAddPersonModal = () => {
+    setEditingMemberId(null);
+    setNewMember({
+      uniqueId: '',
+      fullName: '',
+      mandal: shivir?.mandals?.[0] || '',
+      zoneKshetra: '',
+      sevaRole: '',
+      mobileNo: '',
+      status: 'Walk-in',
+      customFields: {},
+    });
+    setAddOpen(true);
+  };
+
+  const openEditPersonModal = (member) => {
+    setEditingMemberId(member.uniqueId);
+    setNewMember({
+      uniqueId: member.uniqueId || '',
+      fullName: member.fullName || '',
+      mandal: member.mandal || '',
+      zoneKshetra: member.zoneKshetra || '',
+      sevaRole: member.sevaRole || '',
+      mobileNo: member.mobileNo || '',
+      status: member.status || 'Confirmed',
+      customFields: { ...(member.customFields || {}) },
+    });
+    setAddOpen(true);
+  };
+
   return (
     <div className="space-y-4">
       {/* Top Action Bar */}
@@ -419,6 +478,10 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
             <Button size="sm" variant="secondary" onClick={downloadSampleTemplate}>
               <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
               Sample Excel
+            </Button>
+            <Button size="sm" variant="secondary" onClick={exportRosterExcel} disabled={!roster.length}>
+              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
+              Export Excel
             </Button>
             <Button size="sm" variant="secondary" onClick={exportPrintMergeCSV} disabled={!roster.length}>
               <Download className="h-3.5 w-3.5 text-sky-600" />
@@ -440,7 +503,7 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
             )}
             {canManage && (
               <>
-                <Button size="sm" variant="secondary" onClick={() => setAddOpen(true)}>
+                <Button size="sm" variant="secondary" onClick={openAddPersonModal}>
                   <UserPlus className="h-3.5 w-3.5" />
                   Add Person
                 </Button>
@@ -655,6 +718,16 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
                           <Button
                             size="icon"
                             variant="ghost"
+                            onClick={() => openEditPersonModal(r)}
+                            title="Edit person details"
+                          >
+                            <Edit2 className="h-3.5 w-3.5 text-slate-600" />
+                          </Button>
+                        )}
+                        {canManage && (
+                          <Button
+                            size="icon"
+                            variant="ghost"
                             onClick={() => handleDelete(r)}
                             title="Remove from roster"
                           >
@@ -671,8 +744,13 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
         </div>
       </Card>
 
-      {/* Add Single Person Modal */}
-      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add Person to Shivir Roster" size="md">
+      {/* Add / Edit Single Person Modal */}
+      <Modal
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        title={editingMemberId ? `Edit Person (${editingMemberId})` : 'Add Person to Shivir Roster'}
+        size="md"
+      >
         <form onSubmit={handleAddSingle} className="space-y-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
@@ -681,6 +759,7 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
                 value={newMember.uniqueId}
                 onChange={(e) => setNewMember({ ...newMember, uniqueId: e.target.value })}
                 placeholder="e.g. BM-105"
+                disabled={Boolean(editingMemberId)}
                 required
               />
             </div>

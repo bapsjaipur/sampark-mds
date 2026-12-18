@@ -6,7 +6,10 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import QRCode from 'qrcode';
 import jsPDF from 'jspdf';
-import { Upload, Printer, RotateCcw, Image as ImageIcon, Eye, ExternalLink } from 'lucide-react';
+import {
+  Upload, Printer, RotateCcw, Image as ImageIcon, Eye, ExternalLink,
+  AlignLeft, AlignCenter, AlignRight, AlignJustify,
+} from 'lucide-react';
 import Modal from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Input, Select } from '../ui/Input';
@@ -106,7 +109,7 @@ function drawCornerCropMarks(doc, x, y, w, h, len = 2.5, offset = 0.6) {
   doc.line(x + w, y + h + offset, x + w, y + h + offset + len);
 }
 
-/** Auto-shrink font size in jsPDF for built-in vector fonts */
+/** Auto-shrink font size in jsPDF for built-in vector fonts, supporting left/center/right/justify inside [xMm, xMm + maxWidthMm] */
 function drawAutoFitText(doc, text, xMm, yMm, maxWidthMm, basePt, minPt = 5.5, align = 'left') {
   const str = String(text || '').trim();
   if (!str) return;
@@ -123,7 +126,15 @@ function drawAutoFitText(doc, text, xMm, yMm, maxWidthMm, basePt, minPt = 5.5, a
     }
     finalStr = `${finalStr}…`;
   }
-  doc.text(finalStr, xMm, yMm, { align });
+  if (align === 'center') {
+    doc.text(finalStr, xMm + maxWidthMm / 2, yMm, { align: 'center' });
+  } else if (align === 'right') {
+    doc.text(finalStr, xMm + maxWidthMm, yMm, { align: 'right' });
+  } else if (align === 'justify') {
+    doc.text(finalStr, xMm, yMm, { align: 'justify', maxWidth: maxWidthMm });
+  } else {
+    doc.text(finalStr, xMm, yMm, { align: 'left' });
+  }
 }
 
 /** High-DPI canvas renderer for Calligraphy & Google Fonts in jsPDF (zero compression) */
@@ -158,22 +169,40 @@ function drawAutoFitCustomFont(doc, text, xMm, yMm, maxWidthMm, basePt, fontFami
   }
 
   const fontPx = ptToPx(pt);
-  const textW = Math.ceil(ctx.measureText(finalStr).width) + 12;
+  const measuredW = ctx.measureText(finalStr).width;
+  const boxW = Math.ceil(Math.max(maxPx, measuredW)) + 12;
   const textH = Math.ceil(fontPx * 1.5);
-  canvas.width = textW;
+  canvas.width = boxW;
   canvas.height = textH;
 
   ctx.font = `${weight} ${fontPx}px ${getFontCss(fontFamily)}`;
   ctx.fillStyle = color || '#0f172a';
   ctx.textBaseline = 'alphabetic';
   const baselineY = Math.ceil(fontPx * 1.05);
-  ctx.fillText(finalStr, 4, baselineY);
 
-  const imgW = textW / pxPerMm;
+  const words = finalStr.split(/\s+/);
+  if (align === 'justify' && words.length > 1 && measuredW < maxPx * 0.96) {
+    const wordsW = words.reduce((acc, w) => acc + ctx.measureText(w).width, 0);
+    const space = (maxPx - wordsW) / (words.length - 1);
+    let cx = 4;
+    for (const w of words) {
+      ctx.fillText(w, cx, baselineY);
+      cx += ctx.measureText(w).width + space;
+    }
+  } else if (align === 'center') {
+    ctx.textAlign = 'center';
+    ctx.fillText(finalStr, maxPx / 2 + 4, baselineY);
+  } else if (align === 'right') {
+    ctx.textAlign = 'right';
+    ctx.fillText(finalStr, maxPx + 4, baselineY);
+  } else {
+    ctx.fillText(finalStr, 4, baselineY);
+  }
+
+  const imgW = boxW / pxPerMm;
   const imgH = textH / pxPerMm;
-  const drawX = align === 'center' ? xMm - imgW / 2 : xMm;
   const drawY = yMm - baselineY / pxPerMm;
-  doc.addImage(canvas.toDataURL('image/png'), 'PNG', drawX, drawY, imgW, imgH, undefined, 'NONE');
+  doc.addImage(canvas.toDataURL('image/png'), 'PNG', xMm, drawY, imgW, imgH, undefined, 'NONE');
 }
 
 export default function BulkIdCardStudioModal({ open, onClose, shivir, roster }) {
@@ -332,12 +361,40 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
     showToast({ type: 'success', message: 'Loaded sample blank ID card template.' });
   };
 
+  const customCols = useMemo(() => {
+    const set = new Set(Array.isArray(shivir?.customColumns) ? shivir.customColumns : []);
+    for (const r of roster) {
+      if (r.customFields) Object.keys(r.customFields).forEach((k) => set.add(k));
+    }
+    return Array.from(set);
+  }, [shivir?.customColumns, roster]);
+
+  const allTextKeys = useMemo(
+    () => ['uniqueId', 'fullName', 'mandal', 'zoneKshetra', 'sevaRole', 'mobileNo', ...customCols.map((c) => `custom:${c}`)],
+    [customCols]
+  );
+
+  const getFieldCfg = (key) => {
+    if (settings.fields[key]) return settings.fields[key];
+    return {
+      enabled: false,
+      label: key.replace(/^custom:/, ''),
+      x: 35,
+      y: 85,
+      maxW: 52,
+      fontSize: 8,
+      color: '#334155',
+      bold: false,
+      align: 'left',
+    };
+  };
+
   const updateField = (key, patch) => {
     setSettings((prev) => ({
       ...prev,
       fields: {
         ...prev.fields,
-        [key]: { ...prev.fields[key], ...patch },
+        [key]: { ...getFieldCfg(key), ...patch },
       },
     }));
   };
@@ -450,11 +507,10 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
         doc.addImage(qrUrl, 'PNG', qx, qy, fields.qr.sizeMm, fields.qr.sizeMm, undefined, 'NONE');
       }
 
-      const textKeys = ['uniqueId', 'fullName', 'mandal', 'zoneKshetra', 'sevaRole', 'mobileNo'];
-      for (const k of textKeys) {
-        const f = fields[k];
+      for (const k of allTextKeys) {
+        const f = getFieldCfg(k);
         if (!f?.enabled) continue;
-        const val = person[k];
+        const val = k.startsWith('custom:') ? person.customFields?.[k.slice(7)] : person[k];
         if (!val) continue;
 
         const tx = x + (f.x / 100) * cardW;
@@ -526,7 +582,7 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
     }
   };
 
-  const activeField = settings.fields[activeFieldKey];
+  const activeField = getFieldCfg(activeFieldKey);
   const cardAspect = settings.cardW / settings.cardH;
 
   return (
@@ -805,11 +861,14 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
                   />
                 )}
 
-                {/* Text Overlays */}
-                {['uniqueId', 'fullName', 'mandal', 'zoneKshetra', 'sevaRole', 'mobileNo'].map((k) => {
-                  const f = settings.fields[k];
+                {/* Text Overlays with Max-Width Boundary Box */}
+                {allTextKeys.map((k) => {
+                  const f = getFieldCfg(k);
                   if (!f?.enabled) return null;
-                  const val = samplePerson[k] || '';
+                  const val = k.startsWith('custom:')
+                    ? samplePerson.customFields?.[k.slice(7)] || `[${k.slice(7)}]`
+                    : samplePerson[k] || '';
+                  const isSel = activeFieldKey === k;
                   return (
                     <div
                       key={k}
@@ -818,14 +877,15 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
                         setActiveFieldKey(k);
                         draggingKeyRef.current = k;
                       }}
-                      className={`absolute cursor-grab active:cursor-grabbing truncate leading-none ${
-                        activeFieldKey === k ? 'rounded bg-orange-100/70 ring-1 ring-orange-500' : ''
+                      className={`absolute cursor-grab active:cursor-grabbing truncate leading-none px-0.5 ${
+                        isSel ? 'border border-dashed border-orange-500 bg-orange-500/10' : ''
                       }`}
                       style={{
                         left: `${f.x}%`,
                         top: `${f.y}%`,
-                        transform: f.align === 'center' ? 'translate(-50%, -80%)' : 'translate(0, -80%)',
-                        maxWidth: `${(f.maxW / settings.cardW) * 100}%`,
+                        transform: 'translate(0, -80%)',
+                        width: `${(f.maxW / settings.cardW) * 100}%`,
+                        textAlign: f.align || 'left',
                         fontSize: `${Math.max(7, f.fontSize * 1.1)}px`,
                         fontFamily: getFontCss(f.fontFamily || 'helvetica'),
                         fontWeight: f.bold ? 700 : 400,
@@ -858,6 +918,9 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
                 <option value="zoneKshetra">City / Zone / Address (Auto-fit)</option>
                 <option value="sevaRole">Seva Role (Auto-fit)</option>
                 <option value="mobileNo">Mobile No (Auto-fit)</option>
+                {customCols.map((c) => (
+                  <option key={c} value={`custom:${c}`}>Custom: {c} (Auto-fit)</option>
+                ))}
               </Select>
               <Button
                 size="sm"
@@ -957,6 +1020,24 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
                       </div>
                     </div>
                     <div className="flex items-center justify-between gap-2 pt-1">
+                      <div className="flex items-center gap-0.5 rounded border border-slate-200 bg-slate-50 p-0.5">
+                        {[
+                          { k: 'left', Icon: AlignLeft, title: 'Align Left' },
+                          { k: 'center', Icon: AlignCenter, title: 'Align Center' },
+                          { k: 'right', Icon: AlignRight, title: 'Align Right' },
+                          { k: 'justify', Icon: AlignJustify, title: 'Justify' },
+                        ].map(({ k, Icon, title }) => (
+                          <button
+                            key={k}
+                            type="button"
+                            onClick={() => updateField(activeFieldKey, { align: k })}
+                            title={title}
+                            className={`rounded p-1 ${(activeField.align || 'left') === k ? 'bg-slate-900 text-white' : 'text-slate-500 hover:bg-white'}`}
+                          >
+                            <Icon className="h-3.5 w-3.5" />
+                          </button>
+                        ))}
+                      </div>
                       <label className="flex items-center gap-1.5">
                         <input
                           type="checkbox"
