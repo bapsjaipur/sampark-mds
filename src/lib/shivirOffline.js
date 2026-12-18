@@ -103,16 +103,25 @@ function playTone(freq, durationMs, type = 'sine', delayMs = 0, gainVal = 0.25) 
   const ctx = getAudioCtx();
   if (!ctx) return;
   const start = ctx.currentTime + delayMs / 1000;
+  const stop = start + durationMs / 1000;
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
   osc.type = type;
   osc.frequency.setValueAtTime(freq, start);
   gain.gain.setValueAtTime(gainVal, start);
-  gain.gain.exponentialRampToValueAtTime(0.001, start + durationMs / 1000);
+  gain.gain.exponentialRampToValueAtTime(0.001, stop);
   osc.connect(gain);
   gain.connect(ctx.destination);
+  osc.onended = () => {
+    try {
+      osc.disconnect();
+      gain.disconnect();
+    } catch {
+      // ignore
+    }
+  };
   osc.start(start);
-  osc.stop(start + durationMs / 1000);
+  osc.stop(stop);
 }
 
 /** Green Screen + High Beep (Valid Entry) */

@@ -114,7 +114,8 @@ export default function ShivirScannerTab({
     if (!kitEnabled && scanMode !== 'attendance') setScanMode('attendance');
   }, [kitEnabled, scanMode]);
   const qrInstanceRef = useRef(null);
-  const lastScanRef = useRef({ code: '', time: 0 });
+  const lastScanRef = useRef({ code: '', firstTime: 0, lastSeenTime: 0 });
+  const isProcessingScanRef = useRef(false);
   const autoNextScanRef = useRef(autoNextScan);
   const scanLockedRef = useRef(scanLocked);
 
@@ -133,7 +134,7 @@ export default function ShivirScannerTab({
   const handleNextScan = useCallback(() => {
     scanLockedRef.current = false;
     setScanLocked(false);
-    lastScanRef.current = { code: '', time: 0 };
+    lastScanRef.current = { code: '', firstTime: 0, lastSeenTime: 0 };
   }, []);
 
   // Manual / USB 2D Scanner Input
@@ -392,6 +393,36 @@ export default function ShivirScannerTab({
     [selectedSessionId, effectiveGateName, rosterMap, cardCodeMap, sessionAttendanceMap, sessions, shivir, canManage, volunteer, kitEnabled, scanMode, kitLabel, testMode]
   );
 
+  const processScanRef = useRef(processScan);
+  useEffect(() => {
+    processScanRef.current = processScan;
+  }, [processScan]);
+
+  const handleDecodedQr = useCallback((decodedText) => {
+    if (scanLockedRef.current || isProcessingScanRef.current) return;
+    const now = Date.now();
+    const code = String(decodedText || '').trim().toUpperCase();
+    if (!code) return;
+
+    const prev = lastScanRef.current;
+    // If the exact same QR is still being held in front of the camera,
+    // extend lastSeenTime silently so it NEVER loops Amber duplicate beeps.
+    if (prev.code === code && now - prev.lastSeenTime < 2200) {
+      prev.lastSeenTime = now;
+      return;
+    }
+    // Global minimum gap (600ms) between different scans
+    if (prev.code !== code && now - prev.lastSeenTime < 600) {
+      return;
+    }
+
+    lastScanRef.current = { code, firstTime: now, lastSeenTime: now };
+    isProcessingScanRef.current = true;
+    Promise.resolve(processScanRef.current(code, 'QR')).finally(() => {
+      isProcessingScanRef.current = false;
+    });
+  }, []);
+
   const handleUndoAttendance = useCallback(
     async (uid) => {
       if (!uid || !selectedSessionId) return;
@@ -435,6 +466,7 @@ export default function ShivirScannerTab({
 
   const startCamera = useCallback(async (mode = facingMode) => {
     setCameraError('');
+    await stopCamera();
     try {
       const inst = new Html5Qrcode(SCANNER_REGION_ID);
       qrInstanceRef.current = inst;
@@ -448,16 +480,7 @@ export default function ShivirScannerTab({
             return { width: size, height: size };
           },
         },
-        (decodedText) => {
-          if (scanLockedRef.current) return;
-          const now = Date.now();
-          const code = String(decodedText || '').trim().toUpperCase();
-          if (lastScanRef.current.code === code && now - lastScanRef.current.time < 2500) {
-            return; // debounce continuous camera frame hits
-          }
-          lastScanRef.current = { code, time: now };
-          processScan(code, 'QR');
-        },
+        handleDecodedQr,
         () => {}
       );
       setCameraActive(true);
@@ -465,7 +488,7 @@ export default function ShivirScannerTab({
       setCameraError(err?.message || 'Camera access denied or unavailable on this device.');
       setCameraActive(false);
     }
-  }, [facingMode, processScan]);
+  }, [facingMode, stopCamera, handleDecodedQr]);
 
   const toggleTorch = async () => {
     const inst = fullScreenOpen ? fsQrRef.current : qrInstanceRef.current;
@@ -536,16 +559,18 @@ export default function ShivirScannerTab({
               return { width: size, height: size };
             },
           },
-          (decodedText) => {
-            if (scanLockedRef.current) return;
-            const now = Date.now();
-            const code = String(decodedText || '').trim().toUpperCase();
-            if (lastScanRef.current.code === code && now - lastScanRef.current.time < 2500) return;
-            lastScanRef.current = { code, time: now };
-            processScan(code, 'QR');
-          },
+          handleDecodedQr,
           () => {}
         );
+        if (cancelled) {
+          try {
+            if (inst.isScanning) await inst.stop();
+            inst.clear();
+          } catch {
+            // ignore
+          }
+          if (fsQrRef.current === inst) fsQrRef.current = null;
+        }
       } catch {
         // fallback to manual ID in full-screen if camera unavailable
       }
@@ -555,7 +580,7 @@ export default function ShivirScannerTab({
       clearTimeout(timer);
       stopFullScreenCamera();
     };
-  }, [fullScreenOpen, facingMode, processScan, stopFullScreenCamera]);
+  }, [fullScreenOpen, facingMode, handleDecodedQr, stopFullScreenCamera]);
 
   const handleManualSubmit = (e) => {
     e.preventDefault();
