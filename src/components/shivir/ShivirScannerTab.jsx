@@ -832,23 +832,38 @@ export default function ShivirScannerTab({
         )}
 
         {!isOnline && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-            <span className="flex items-center gap-1.5 font-medium">
-              <WifiOff className="h-4 w-4" />
-              Offline Mode Active — Roster ({roster.length}) is cached locally. Scans are saved on-device and auto-sync when Wi-Fi returns.
+          <div className="mt-3 flex items-center justify-between gap-2 rounded-full bg-amber-500/15 px-3.5 py-1.5 text-xs font-semibold text-amber-900 ring-1 ring-amber-400/50">
+            <span className="flex items-center gap-2 min-w-0 truncate">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500 animate-pulse" />
+              <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-700" />
+              <span className="truncate">Offline — Saving locally, auto-syncs when online</span>
             </span>
+            {pendingOfflineCount > 0 && (
+              <span className="shrink-0 rounded-full bg-amber-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                {pendingOfflineCount} queued
+              </span>
+            )}
           </div>
         )}
 
-        {isOnline && pendingOfflineCount > 0 && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-800">
-            <span className="font-medium">
-              {pendingOfflineCount} offline scan{pendingOfflineCount > 1 ? 's' : ''} waiting to sync.
+        {isOnline && (pendingOfflineCount > 0 || syncing) && (
+          <div className="mt-3 flex items-center justify-between gap-2 rounded-full bg-sky-500/15 px-3.5 py-1.5 text-xs font-semibold text-sky-900 ring-1 ring-sky-400/50">
+            <span className="flex items-center gap-2 min-w-0 truncate">
+              <RefreshCw className={cn('h-3.5 w-3.5 shrink-0 text-sky-700', syncing && 'animate-spin')} />
+              <span className="truncate">
+                {syncing
+                  ? `Syncing ${pendingOfflineCount} offline scan(s) to server…`
+                  : `${pendingOfflineCount} offline scan(s) ready to sync`}
+              </span>
             </span>
-            <Button size="sm" variant="primary" onClick={onSyncNow} disabled={syncing}>
-              <RefreshCw className={cn('h-3.5 w-3.5', syncing && 'animate-spin')} />
+            <button
+              type="button"
+              onClick={onSyncNow}
+              disabled={syncing}
+              className="shrink-0 rounded-full bg-sky-600 px-3 py-0.5 text-[11px] font-bold text-white hover:bg-sky-700 disabled:opacity-60"
+            >
               {syncing ? 'Syncing…' : 'Sync Now'}
-            </Button>
+            </button>
           </div>
         )}
       </Card>
@@ -867,18 +882,27 @@ export default function ShivirScannerTab({
           {feedback.state === 'duplicate' && <AlertTriangle className="mt-0.5 h-7 w-7 shrink-0 text-amber-600" />}
           {feedback.state === 'error' && <XCircle className="mt-0.5 h-7 w-7 shrink-0 text-rose-600" />}
           <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-base font-bold">{feedback.title}</p>
-              <div className="flex items-center gap-2">
+              <span className="text-xs font-medium opacity-75">{feedback.time}</span>
+            </div>
+            <p className="mt-0.5 text-sm font-medium opacity-90">{feedback.subtitle}</p>
+            {feedback.meta && <p className="mt-1 text-xs opacity-75">{feedback.meta}</p>}
+
+            {(scanLocked || (feedback.state === 'success' && (feedback.uniqueId || feedback.kitUndoUid))) && (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
                 {scanLocked && (
-                  <Button size="sm" variant="accent" onClick={handleNextScan}>
+                  <button
+                    type="button"
+                    onClick={handleNextScan}
+                    className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-orange-500 active:scale-[0.99] transition-all"
+                  >
                     Next Scan →
-                  </Button>
+                  </button>
                 )}
                 {feedback.state === 'success' && (feedback.uniqueId || feedback.kitUndoUid) && (
-                  <Button
-                    size="sm"
-                    variant="secondary"
+                  <button
+                    type="button"
                     onClick={async () => {
                       if (feedback.kitUndoUid) {
                         await markRosterKitCollected(shivir.id, feedback.kitUndoUid, { collected: false });
@@ -888,15 +912,13 @@ export default function ShivirScannerTab({
                       }
                     }}
                     title="Undo accidental mark"
+                    className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-white px-4 py-2.5 text-xs font-bold text-rose-600 shadow-sm hover:bg-rose-50 active:scale-[0.99] transition-all"
                   >
-                    <Undo2 className="h-3.5 w-3.5 text-rose-600" /> Undo
-                  </Button>
+                    <Undo2 className="h-4 w-4" /> Undo
+                  </button>
                 )}
-                <span className="text-xs font-medium opacity-75">{feedback.time}</span>
               </div>
-            </div>
-            <p className="mt-0.5 text-sm font-medium opacity-90">{feedback.subtitle}</p>
-            {feedback.meta && <p className="mt-1 text-xs opacity-75">{feedback.meta}</p>}
+            )}
           </div>
         </div>
       )}
@@ -1274,7 +1296,41 @@ export default function ShivirScannerTab({
             </div>
 
             {/* DETAILS & HISTORY PANEL (Mobile: Bottom 50dvh | PC: Right 50% Full Height) */}
-            <div className="h-[50dvh] w-full overflow-y-auto rounded-t-2xl bg-white p-4 space-y-4 md:h-full md:w-1/2 md:rounded-none md:border-l md:border-slate-200">
+            <div className="h-[50dvh] w-full overflow-y-auto rounded-t-2xl bg-white p-3.5 space-y-3 md:h-full md:w-1/2 md:rounded-none md:border-l md:border-slate-200 md:p-4">
+              {!isOnline && (
+                <div className="flex items-center justify-between gap-2 rounded-full bg-amber-500/15 px-3 py-1.5 text-[11px] font-semibold text-amber-900 ring-1 ring-amber-400/50">
+                  <span className="flex items-center gap-1.5 truncate">
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500 animate-pulse" />
+                    <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-700" />
+                    <span className="truncate">Offline · Saving locally until network returns</span>
+                  </span>
+                  {pendingOfflineCount > 0 && (
+                    <span className="shrink-0 rounded-full bg-amber-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                      {pendingOfflineCount}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {isOnline && (pendingOfflineCount > 0 || syncing) && (
+                <div className="flex items-center justify-between gap-2 rounded-full bg-sky-500/15 px-3 py-1.5 text-[11px] font-semibold text-sky-900 ring-1 ring-sky-400/50">
+                  <span className="flex items-center gap-1.5 truncate">
+                    <RefreshCw className={cn('h-3.5 w-3.5 shrink-0 text-sky-700', syncing && 'animate-spin')} />
+                    <span className="truncate">
+                      {syncing ? `Syncing ${pendingOfflineCount} to server…` : `${pendingOfflineCount} offline scan(s) ready`}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onSyncNow}
+                    disabled={syncing}
+                    className="shrink-0 rounded-full bg-sky-600 px-2.5 py-0.5 text-[10px] font-bold text-white"
+                  >
+                    {syncing ? 'Syncing…' : 'Sync'}
+                  </button>
+                </div>
+              )}
+
               {feedback ? (
                 <div
                   className={cn(
@@ -1284,29 +1340,9 @@ export default function ShivirScannerTab({
                     feedback.state === 'error' && 'border-rose-500 bg-rose-50 text-rose-950'
                   )}
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-sm font-bold">{feedback.title}</p>
-                    <div className="flex items-center gap-1.5">
-                      {scanLocked && (
-                        <button
-                          type="button"
-                          onClick={handleNextScan}
-                          className="inline-flex items-center gap-1 rounded bg-orange-600 px-2.5 py-1 text-xs font-bold text-white shadow-sm hover:bg-orange-500"
-                        >
-                          Next Scan →
-                        </button>
-                      )}
-                      {feedback.state === 'success' && feedback.uniqueId && (
-                        <button
-                          type="button"
-                          onClick={() => handleUndoAttendance(feedback.uniqueId)}
-                          className="inline-flex items-center gap-1 rounded bg-white/90 px-2 py-0.5 text-[11px] font-semibold text-rose-600 shadow-sm"
-                        >
-                          <Undo2 className="h-3 w-3" /> Undo
-                        </button>
-                      )}
-                      <span className="text-[11px] opacity-75">{feedback.time}</span>
-                    </div>
+                    <span className="text-[11px] opacity-75">{feedback.time}</span>
                   </div>
                   <p className="mt-0.5 text-xs font-medium">{feedback.subtitle}</p>
                   {feedback.meta && <p className="mt-1 text-[11px] opacity-75">{feedback.meta}</p>}
@@ -1327,6 +1363,36 @@ export default function ShivirScannerTab({
                             <span className="opacity-60">{k}:</span> <strong>{v || '—'}</strong>
                           </div>
                         ))}
+                    </div>
+                  )}
+
+                  {(scanLocked || (feedback.state === 'success' && (feedback.uniqueId || feedback.kitUndoUid))) && (
+                    <div className="mt-3 flex items-center gap-2 pt-1">
+                      {scanLocked && (
+                        <button
+                          type="button"
+                          onClick={handleNextScan}
+                          className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-orange-500 active:scale-[0.99] transition-all"
+                        >
+                          Next Scan →
+                        </button>
+                      )}
+                      {feedback.state === 'success' && (feedback.uniqueId || feedback.kitUndoUid) && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (feedback.kitUndoUid) {
+                              await markRosterKitCollected(shivir.id, feedback.kitUndoUid, { collected: false });
+                              setFeedback(null);
+                            } else {
+                              handleUndoAttendance(feedback.uniqueId);
+                            }
+                          }}
+                          className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-white px-4 py-2.5 text-xs font-bold text-rose-600 shadow-sm hover:bg-rose-50 active:scale-[0.99] transition-all"
+                        >
+                          <Undo2 className="h-4 w-4" /> Undo
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
