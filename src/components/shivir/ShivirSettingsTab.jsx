@@ -13,6 +13,14 @@ import { Input, Select } from '../ui/Input';
 import { updateShivir } from '../../services/shivirService';
 import { useToast } from '../../contexts/ToastContext';
 import { useVolunteers } from '../../hooks/useVolunteers';
+import {
+  getShivirTemplateKey,
+  loadShivirTemplate,
+  saveShivirTemplate,
+  clearShivirTemplate,
+} from '../../lib/shivirTemplateStore';
+
+export { getShivirTemplateKey };
 
 const DEFAULT_FORM_CONFIG = {
   showMandal: true,
@@ -22,10 +30,6 @@ const DEFAULT_FORM_CONFIG = {
   showMobile: true,
   showStatus: true,
 };
-
-export function getShivirTemplateKey(shivirId) {
-  return `mds_shivir_default_card_tpl_${shivirId}`;
-}
 
 export default function ShivirSettingsTab({ shivir }) {
   const { showToast } = useToast();
@@ -56,13 +60,7 @@ export default function ShivirSettingsTab({ shivir }) {
   const [newGateVolunteerId, setNewGateVolunteerId] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const [defaultTpl, setDefaultTpl] = useState(() => {
-    try {
-      return localStorage.getItem(getShivirTemplateKey(shivir?.id)) || '';
-    } catch {
-      return '';
-    }
-  });
+  const [defaultTpl, setDefaultTpl] = useState('');
 
   useEffect(() => {
     setRequireQrToken(Boolean(shivir?.requireQrToken));
@@ -77,11 +75,13 @@ export default function ShivirSettingsTab({ shivir }) {
     setFormCfg({ ...DEFAULT_FORM_CONFIG, ...(shivir?.formConfig || {}) });
     setCustomColumns(Array.isArray(shivir?.customColumns) ? shivir.customColumns : []);
     setGateStations(Array.isArray(shivir?.gateStations) ? shivir.gateStations : []);
-    try {
-      setDefaultTpl(localStorage.getItem(getShivirTemplateKey(shivir?.id)) || '');
-    } catch {
-      setDefaultTpl('');
-    }
+    let cancelled = false;
+    loadShivirTemplate(shivir?.id).then((tpl) => {
+      if (!cancelled) setDefaultTpl(tpl || '');
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [shivir]);
 
   const addCustomCol = () => {
@@ -111,8 +111,7 @@ export default function ShivirSettingsTab({ shivir }) {
       ...prev,
       {
         name: clean,
-        assignedVolunteerId: vol?.id || '',
-        assignedVolunteerName: vol?.name || '',
+        assignedVolunteers: vol ? [{ id: vol.id, name: vol.name }] : [],
       },
     ]);
     setNewGateName('');
@@ -123,45 +122,73 @@ export default function ShivirSettingsTab({ shivir }) {
     setGateStations((prev) => prev.filter((g) => g.name !== name));
   };
 
-  const updateGateVolunteer = (gateName, volId) => {
+  const getGateVolunteers = (g) => {
+    if (Array.isArray(g.assignedVolunteers)) return g.assignedVolunteers;
+    if (g.assignedVolunteerId) {
+      return [{ id: g.assignedVolunteerId, name: g.assignedVolunteerName || 'Volunteer' }];
+    }
+    return [];
+  };
+
+  const addVolunteerToGate = (gateName, volId) => {
+    if (!volId) return;
     const vol = volunteers.find((v) => v.id === volId);
+    if (!vol) return;
     setGateStations((prev) =>
-      prev.map((g) =>
-        g.name === gateName
-          ? {
-              ...g,
-              assignedVolunteerId: vol?.id || '',
-              assignedVolunteerName: vol?.name || '',
-            }
-          : g
-      )
+      prev.map((g) => {
+        if (g.name !== gateName) return g;
+        const current = getGateVolunteers(g);
+        if (current.some((v) => v.id === vol.id)) return g;
+        return {
+          ...g,
+          assignedVolunteers: [...current, { id: vol.id, name: vol.name }],
+          assignedVolunteerId: '',
+          assignedVolunteerName: '',
+        };
+      })
+    );
+  };
+
+  const removeVolunteerFromGate = (gateName, volId) => {
+    setGateStations((prev) =>
+      prev.map((g) => {
+        if (g.name !== gateName) return g;
+        const current = getGateVolunteers(g);
+        return {
+          ...g,
+          assignedVolunteers: current.filter((v) => v.id !== volId),
+          assignedVolunteerId: '',
+          assignedVolunteerName: '',
+        };
+      })
     );
   };
 
   const handleUploadTemplate = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 25 * 1024 * 1024) {
+      showToast({ type: 'error', message: 'Image exceeds 25 MB limit. Please use a file under 25 MB.' });
+      e.target.value = '';
+      return;
+    }
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       const dataUrl = String(reader.result || '');
       try {
-        localStorage.setItem(getShivirTemplateKey(shivir.id), dataUrl);
+        await saveShivirTemplate(shivir.id, dataUrl);
         setDefaultTpl(dataUrl);
-        showToast({ type: 'success', message: 'Saved default Blank ID Card template for this Shivir.' });
+        showToast({ type: 'success', message: 'Saved default Blank ID Card template (up to 25 MB supported).' });
       } catch {
-        showToast({ type: 'error', message: 'Image too large for browser storage. Use a smaller PNG/JPG (<2MB).' });
+        showToast({ type: 'error', message: 'Could not save template in browser storage.' });
       }
     };
     reader.readAsDataURL(file);
     e.target.value = '';
   };
 
-  const clearTemplate = () => {
-    try {
-      localStorage.removeItem(getShivirTemplateKey(shivir.id));
-    } catch {
-      // ignore
-    }
+  const clearTemplate = async () => {
+    await clearShivirTemplate(shivir.id);
     setDefaultTpl('');
     showToast({ type: 'info', message: 'Cleared default ID Card template.' });
   };
@@ -375,36 +402,65 @@ export default function ShivirSettingsTab({ shivir }) {
 
         {gateStations.length > 0 ? (
           <div className="space-y-2">
-            {gateStations.map((g) => (
-              <div
-                key={g.name}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-2 text-xs"
-              >
-                <span className="font-semibold text-slate-800">{g.name}</span>
-                <div className="flex items-center gap-2">
-                  <Select
-                    value={g.assignedVolunteerId || ''}
-                    onChange={(e) => updateGateVolunteer(g.name, e.target.value)}
-                    className="h-8 text-xs w-48"
-                  >
-                    <option value="">Any volunteer (manual pick)</option>
-                    {volunteers.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        Auto: {v.name}
-                      </option>
-                    ))}
-                  </Select>
-                  <button
-                    type="button"
-                    onClick={() => removeGateStation(g.name)}
-                    className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                    title="Remove Gate Spot"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+            {gateStations.map((g) => {
+              const assigned = getGateVolunteers(g);
+              return (
+                <div
+                  key={g.name}
+                  className="flex flex-col gap-2 rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="space-y-1.5 min-w-0">
+                    <span className="block font-semibold text-slate-800">{g.name}</span>
+                    {assigned.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {assigned.map((v) => (
+                          <span
+                            key={v.id}
+                            className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-orange-50 px-2 py-0.5 text-[11px] font-medium text-orange-800"
+                          >
+                            {v.name}
+                            <button
+                              type="button"
+                              onClick={() => removeVolunteerFromGate(g.name, v.id)}
+                              className="ml-0.5 text-orange-500 hover:text-rose-600"
+                              title="Remove volunteer"
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-[11px] text-slate-400">Any volunteer (manual pick)</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Select
+                      value=""
+                      onChange={(e) => addVolunteerToGate(g.name, e.target.value)}
+                      className="h-8 text-xs w-48"
+                    >
+                      <option value="">+ Assign volunteer…</option>
+                      {volunteers
+                        .filter((v) => !assigned.some((a) => a.id === v.id))
+                        .map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.name}
+                          </option>
+                        ))}
+                    </Select>
+                    <button
+                      type="button"
+                      onClick={() => removeGateStation(g.name)}
+                      className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                      title="Remove Gate Spot"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         ) : (
           <p className="text-[11px] text-slate-400">

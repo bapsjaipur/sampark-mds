@@ -53,11 +53,19 @@ export default function ShivirScannerTab({
     const vId = volunteer?.id || volunteer?.uid;
     const vName = String(volunteer?.name || '').trim().toLowerCase();
     return (
-      gateStations.find(
-        (g) =>
+      gateStations.find((g) => {
+        if (Array.isArray(g.assignedVolunteers) && g.assignedVolunteers.length > 0) {
+          return g.assignedVolunteers.some(
+            (v) =>
+              (v.id && vId && v.id === vId) ||
+              (v.name && vName && v.name.trim().toLowerCase() === vName)
+          );
+        }
+        return (
           (g.assignedVolunteerId && vId && g.assignedVolunteerId === vId) ||
           (g.assignedVolunteerName && vName && g.assignedVolunteerName.trim().toLowerCase() === vName)
-      ) || null
+        );
+      }) || null
     );
   }, [gateStations, volunteer?.id, volunteer?.uid, volunteer?.name]);
 
@@ -409,7 +417,8 @@ export default function ShivirScannerTab({
       await inst.start(
         { facingMode: mode },
         {
-          fps: 10,
+          fps: 15,
+          disableFlip: false,
           qrbox: (vw, vh) => {
             const size = Math.max(140, Math.floor(Math.min(vw, vh) * 0.65));
             return { width: size, height: size };
@@ -496,7 +505,8 @@ export default function ShivirScannerTab({
         await inst.start(
           { facingMode },
           {
-            fps: 10,
+            fps: 15,
+            disableFlip: false,
             qrbox: (vw, vh) => {
               const size = Math.max(140, Math.floor(Math.min(vw, vh) * 0.65));
               return { width: size, height: size };
@@ -615,12 +625,17 @@ export default function ShivirScannerTab({
                 value={gateName}
                 onChange={(e) => setGateName(e.target.value)}
               >
-                {gateStations.map((g) => (
-                  <option key={g.name} value={g.name}>
-                    {g.name}
-                    {g.assignedVolunteerName ? ` (${g.assignedVolunteerName})` : ''}
-                  </option>
-                ))}
+                {gateStations.map((g) => {
+                  const names = Array.isArray(g.assignedVolunteers) && g.assignedVolunteers.length > 0
+                    ? g.assignedVolunteers.map((v) => v.name).join(', ')
+                    : g.assignedVolunteerName || '';
+                  return (
+                    <option key={g.name} value={g.name}>
+                      {g.name}
+                      {names ? ` (${names})` : ''}
+                    </option>
+                  );
+                })}
               </Select>
             ) : (
               <Input
@@ -636,8 +651,8 @@ export default function ShivirScannerTab({
             )}
           </div>
 
-          <div className="flex items-end justify-between gap-2">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end sm:justify-between">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
               <div className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs">
                 <p className="text-[10px] font-semibold uppercase text-slate-400">Session Headcount</p>
                 <p className="text-base font-bold text-slate-900">
@@ -654,11 +669,12 @@ export default function ShivirScannerTab({
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:gap-1.5">
               <Button
                 size="sm"
                 variant="accent"
                 onClick={enterFullScreen}
+                className="w-full sm:w-auto justify-center"
                 title="Open 50/50 Full-Screen Mobile Scanner"
               >
                 <Maximize2 className="h-3.5 w-3.5" />
@@ -668,6 +684,7 @@ export default function ShivirScannerTab({
                 size="sm"
                 variant="secondary"
                 onClick={() => processScan('TEST-001', 'Manual')}
+                className="w-full sm:w-auto justify-center"
                 title="Run TEST-001 verification scan"
               >
                 <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
