@@ -14,7 +14,7 @@ import Modal from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Input, Select } from '../ui/Input';
 import { getQrPayload } from '../../services/shivirService';
-import { getShivirTemplateKey } from './ShivirSettingsTab';
+import { loadShivirTemplate } from '../../lib/shivirTemplateStore';
 import PrintGuideTip from './PrintGuideTip';
 import { useToast } from '../../contexts/ToastContext';
 
@@ -226,15 +226,16 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
 
   useEffect(() => {
     if (!open || templateDataUrl || !shivir?.id) return;
-    try {
-      const saved = localStorage.getItem(getShivirTemplateKey(shivir.id));
-      if (saved) {
+    let cancelled = false;
+    loadShivirTemplate(shivir.id).then((saved) => {
+      if (!cancelled && saved) {
         setTemplateDataUrl(saved);
         setTemplateFormat(saved.startsWith('data:image/jpeg') ? 'JPEG' : 'PNG');
       }
-    } catch {
-      // ignore
-    }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [open, shivir?.id, templateDataUrl]);
 
   useEffect(() => {
@@ -253,19 +254,6 @@ export default function BulkIdCardStudioModal({ open, onClose, shivir, roster })
     sevaRole: 'Sanchalak',
     mobileNo: '9876543210',
   };
-
-  useEffect(() => {
-    if (!open || templateDataUrl || !shivir?.id) return;
-    try {
-      const saved = localStorage.getItem(getShivirTemplateKey(shivir.id));
-      if (saved) {
-        setTemplateDataUrl(saved);
-        setTemplateFormat(saved.startsWith('data:image/jpeg') ? 'JPEG' : 'PNG');
-      }
-    } catch {
-      // ignore
-    }
-  }, [open, shivir?.id, templateDataUrl]);
 
   useEffect(() => {
     if (!open) return;
