@@ -140,6 +140,10 @@ export default function ShivirScannerTab({
   const [manualId, setManualId] = useState('');
   const manualInputRef = useRef(null);
 
+  // Test Mode (Dry Run: runs full Roster/Token/Duplicate checks & shows actual details without saving)
+  const [testMode, setTestMode] = useState(false);
+  const testScannedRef = useRef(new Map());
+
   // Help Desk Lookup
   const [lookupQuery, setLookupQuery] = useState('');
 
@@ -206,10 +210,10 @@ export default function ShivirScannerTab({
         return;
       }
 
-      // Enforce Attendance Timing Window for non-admin volunteers (unless Skip Window is ON)
+      // Enforce Attendance Timing Window for non-admin volunteers (unless Skip Window or Test Mode is ON)
       const sessObj = sessions.find((s) => s.id === selectedSessionId);
       const winCheck = getSessionWindowStatus(sessObj, shivir);
-      if (!winCheck.isOpen && !canManage) {
+      if (!testMode && !winCheck.isOpen && !canManage) {
         playErrorBuzz();
         setFeedback({
           state: 'error',
@@ -286,7 +290,7 @@ export default function ShivirScannerTab({
             : 'Earlier';
           setFeedback({
             state: 'duplicate',
-            title: `Already Collected (${kitLabel}): ${person.fullName}`,
+            title: `${testMode ? '[TEST] ' : ''}Already Collected (${kitLabel}): ${person.fullName}`,
             subtitle: `${uid} · ${person.mandal || '—'}${person.sevaRole ? ` · ${person.sevaRole}` : ''}`,
             meta: `Issued at ${ts}${person.kitCollectedBy ? ` (${person.kitCollectedBy})` : ''}`,
             time: new Date().toLocaleTimeString(),
@@ -295,24 +299,28 @@ export default function ShivirScannerTab({
           return;
         }
         playSuccessBeep();
-        await markRosterKitCollected(shivir.id, uid, {
-          collected: true,
-          collectedBy: effectiveGateName,
-        });
+        if (!testMode) {
+          await markRosterKitCollected(shivir.id, uid, {
+            collected: true,
+            collectedBy: effectiveGateName,
+          });
+        }
         setFeedback({
           state: 'success',
-          kitUndoUid: uid,
-          title: `${kitLabel} Issued: ${person.fullName}`,
+          kitUndoUid: testMode ? undefined : uid,
+          title: `${testMode ? '[TEST] ' : ''}${kitLabel} Issued: ${person.fullName}`,
           subtitle: `${uid} · ${person.mandal || '—'}${person.sevaRole ? ` · ${person.sevaRole}` : ''}`,
-          meta: `Marked collected at ${effectiveGateName}`,
+          meta: testMode
+            ? 'Test Mode (Not saved to database)'
+            : `Marked collected at ${effectiveGateName}`,
           time: new Date().toLocaleTimeString(),
         });
         lockIfManualNext();
         return;
       }
 
-      // 2. Duplicate Check for the Selected Session
-      const existing = sessionAttendanceMap.get(uid);
+      // 2. Duplicate Check for the Selected Session (also checks in-memory test scans in Test Mode)
+      const existing = sessionAttendanceMap.get(uid) || (testMode ? testScannedRef.current.get(uid) : null);
       if (existing) {
         playDuplicateBeep();
         const ts = existing.clientTimestamp
@@ -320,17 +328,33 @@ export default function ShivirScannerTab({
           : 'Earlier';
         setFeedback({
           state: 'duplicate',
-          title: `Already Scanned: ${person.fullName}`,
+          title: `${testMode ? '[TEST] ' : ''}Already Scanned: ${person.fullName}`,
           subtitle: `${uid} · ${person.mandal || '—'}${person.sevaRole ? ` · ${person.sevaRole}` : ''}`,
-          meta: `First scanned at ${ts} (${existing.gateName || 'Gate'})`,
+          meta: `First scanned at ${ts} (${existing.gateName || 'Gate'})${testMode ? ' · Not saved' : ''}`,
           time: new Date().toLocaleTimeString(),
         });
         lockIfManualNext();
         return;
       }
 
-      // 3. Valid Entry → Log Attendance (Online or Offline Queue)
+      // 3. Valid Entry → Log Attendance (or Dry Run in Test Mode)
       playSuccessBeep();
+      if (testMode) {
+        testScannedRef.current.set(uid, {
+          clientTimestamp: new Date().toISOString(),
+          gateName: effectiveGateName,
+        });
+        setFeedback({
+          state: 'success',
+          title: `[TEST] Valid Entry: ${person.fullName}`,
+          subtitle: `${uid} · ${person.mandal || '—'}${person.sevaRole ? ` · ${person.sevaRole}` : ''}`,
+          meta: `Test Mode (Not saved to database) · ${selectedSessionId} · ${effectiveGateName}`,
+          time: new Date().toLocaleTimeString(),
+        });
+        lockIfManualNext();
+        return;
+      }
+
       const result = await markShivirAttendance({
         shivirId: shivir.id,
         sessionId: selectedSessionId,
@@ -365,7 +389,7 @@ export default function ShivirScannerTab({
         ...prev.slice(0, 14),
       ]);
     },
-    [selectedSessionId, effectiveGateName, rosterMap, cardCodeMap, sessionAttendanceMap, sessions, shivir, canManage, volunteer, kitEnabled, scanMode, kitLabel]
+    [selectedSessionId, effectiveGateName, rosterMap, cardCodeMap, sessionAttendanceMap, sessions, shivir, canManage, volunteer, kitEnabled, scanMode, kitLabel, testMode]
   );
 
   const handleUndoAttendance = useCallback(
@@ -689,13 +713,19 @@ export default function ShivirScannerTab({
               </Button>
               <Button
                 size="sm"
-                variant="secondary"
-                onClick={() => processScan('TEST-001', 'Manual')}
+                variant={testMode ? 'primary' : 'secondary'}
+                onClick={() => {
+                  setTestMode((v) => {
+                    const next = !v;
+                    if (!next) testScannedRef.current.clear();
+                    return next;
+                  });
+                }}
                 className="w-full sm:w-auto justify-center"
-                title="Run TEST-001 verification scan"
+                title="Toggle Dry-Run Test Mode (scans real QR cards & shows Green/Amber/Red without saving)"
               >
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-                Test
+                <ShieldCheck className={cn('h-3.5 w-3.5', testMode ? 'text-white' : 'text-emerald-600')} />
+                {testMode ? 'Test Mode: ON' : 'Test Mode'}
               </Button>
             </div>
           </div>
@@ -733,6 +763,24 @@ export default function ShivirScannerTab({
                 {kitLabel} Counter
               </button>
             </div>
+          </div>
+        )}
+
+        {testMode && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+            <span className="font-medium">
+              <strong>Test Mode Active (Dry Run):</strong> Scan any real QR or type an ID to preview Green / Amber / Red &amp; full attendee details — <strong>nothing is saved to Firebase</strong>.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                testScannedRef.current.clear();
+                setTestMode(false);
+              }}
+              className="rounded bg-white px-2 py-0.5 text-[11px] font-semibold text-sky-700 ring-1 ring-sky-200 hover:bg-sky-100"
+            >
+              Exit Test Mode
+            </button>
           </div>
         )}
 
