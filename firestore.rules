@@ -1060,7 +1060,8 @@ service cloud.firestore {
 
       match /roster/{uniqueId} {
         allow read: if volunteerExists() && canReadShivir();
-        allow create, update, delete: if volunteerExists() && isShivirAdmin();
+        allow create, delete: if volunteerExists() && isShivirAdmin();
+        allow update: if volunteerExists() && canMarkShivirAttendance();
       }
 
       match /attendance/{logId} {

@@ -239,11 +239,11 @@ const LAYOUTS = {
     tabs: ['events', 'shivir'],
   },
   none: {
-    main: ['households', 'notifications'],
+    main: ['shivir', 'households', 'notifications'],
     // Same as volunteer: a role holding only manage_areas_mandals lands here and
     // reaches the taxonomy screen; allowed() hides it for everyone else.
     admin: ['areas'],
-    tabs: ['households'],
+    tabs: ['shivir', 'households'],
   },
 };
 
