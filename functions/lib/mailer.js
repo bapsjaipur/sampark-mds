@@ -339,20 +339,46 @@ async function resolveReportAudience(settings, { permission, volunteers = null, 
     : new Set((Array.isArray(excludeEmails) ? excludeEmails : []).map((a) => String(a || '').toLowerCase()));
 
   const cityWide = new Set();          // lowercased address
-  const byMandalKey = new Map();       // key -> { mandals:[], emails:Set }
+  const byBucketKey = new Map();       // key -> { mandals:[]|null, areas:[]|null, emails:Set }
 
   vols.forEach((v) => {
     if (!v.email || !v.permissions.includes(permission)) return;
     if (emailType && !wantsEmailType(v, emailType)) return;
     const key = v.email.toLowerCase();
     if (exclude.has(key)) return;
+
     const scope = resolveScope({ volunteer: v, roles: v.roles, permissions: v.permissions });
-    if (scope.unrestricted) { cityWide.add(key); return; }
-    const mandals = expandMandalGroups(Array.isArray(v.programs) ? v.programs.filter(Boolean) : []);
-    if (!mandals.length) return; // scoped recipient with no Programmes → nothing to scope to
-    const bucketKey = mandals.map((m) => String(m).toLowerCase()).sort().join('|');
-    if (!byMandalKey.has(bucketKey)) byMandalKey.set(bucketKey, { mandals, emails: new Set() });
-    byMandalKey.get(bucketKey).emails.add(key);
+    const isSanto = v.scopeKind === 'none'
+      || (v.permissions.includes('view_padhramani')
+        && !v.permissions.includes('view_all_contacts')
+        && !v.permissions.includes('view_assigned_contacts'));
+
+    const rawMandals = Array.isArray(v.programs) && v.programs.length
+      ? v.programs.filter(Boolean)
+      : (Array.isArray(v.assignedMandals) ? v.assignedMandals.filter(Boolean) : []);
+    const mandals = expandMandalGroups(rawMandals);
+    const areas = Array.isArray(v.assignedAreas) ? v.assignedAreas.filter(Boolean) : [];
+
+    // Only a true unrestricted admin with NO mandal/area narrowing gets city-wide.
+    if (scope.unrestricted && !isSanto && !mandals.length && !areas.length) {
+      cityWide.add(key);
+      return;
+    }
+
+    // A scoped role or Santo with neither mandals nor areas has nothing to scope to.
+    if (!mandals.length && !areas.length) return;
+
+    const mKey = mandals.length ? mandals.map((m) => String(m).toLowerCase()).sort().join('|') : '*';
+    const aKey = areas.length ? areas.map((a) => String(a).toLowerCase()).sort().join('|') : '*';
+    const bucketKey = `${mKey}::${aKey}`;
+    if (!byBucketKey.has(bucketKey)) {
+      byBucketKey.set(bucketKey, {
+        mandals: mandals.length ? mandals : null,
+        areas: areas.length ? areas : null,
+        emails: new Set(),
+      });
+    }
+    byBucketKey.get(bucketKey).emails.add(key);
   });
 
   // extraRecipients are external addresses with no scope — always city-wide.
@@ -362,8 +388,8 @@ async function resolveReportAudience(settings, { permission, volunteers = null, 
     .forEach((a) => { const k = a.toLowerCase(); if (!exclude.has(k)) cityWide.add(k); });
 
   const buckets = [];
-  if (cityWide.size) buckets.push({ mandals: null, emails: [...cityWide] });
-  byMandalKey.forEach((b) => buckets.push({ mandals: b.mandals, emails: [...b.emails] }));
+  if (cityWide.size) buckets.push({ mandals: null, areas: null, emails: [...cityWide] });
+  byBucketKey.forEach((b) => buckets.push({ mandals: b.mandals, areas: b.areas, emails: [...b.emails] }));
   return buckets;
 }
 

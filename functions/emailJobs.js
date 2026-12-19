@@ -136,21 +136,36 @@ async function runDailyReport({ now = new Date(), force = false } = {}) {
     // anyone whose email is '' (no address / paused), so passing the full list is safe.
     const everyone = await loadNotifiableVolunteers();
     const mandalsById = new Map(everyone.map((v) => [v.id, expandMandalGroups(Array.isArray(v.programs) ? v.programs : [])]));
-    stats.perVolunteer.forEach((r) => { r._mandals = mandalsById.get(r.volunteerId) || []; });
+    const areasById = new Map(everyone.map((v) => [v.id, Array.isArray(v.assignedAreas) ? v.assignedAreas.filter(Boolean) : []]));
+    stats.perVolunteer.forEach((r) => {
+      r._mandals = mandalsById.get(r.volunteerId) || [];
+      r._areas = areasById.get(r.volunteerId) || [];
+    });
 
     const buckets = await resolveReportAudience(settings, {
       permission: 'receive_daily_report', volunteers: everyone, emailType: 'daily',
     });
     results.admin = [];
     for (const bucket of buckets) {
-      const scoped = bucket.mandals || null;
-      const { subject, html, text } = buildDailyReport(stats, scoped ? { scopeMandals: scoped } : {});
-      // A scoped copy with no activity in that mandal today is not worth sending.
-      if (scoped && !stats.perVolunteer.some((r) => Array.isArray(r._mandals)
-        && r._mandals.some((m) => scoped.map((x) => x.toLowerCase()).includes(String(m).toLowerCase())))) continue;
+      const scopedM = bucket.mandals || null;
+      const scopedA = bucket.areas || null;
+      if (scopedM || scopedA) {
+        const mSet = scopedM ? new Set(scopedM.map((x) => String(x).toLowerCase())) : null;
+        const aSet = scopedA ? new Set(scopedA.map((x) => String(x).toLowerCase())) : null;
+        const hasActivity = stats.perVolunteer.some((r) => {
+          const mOk = !mSet || (Array.isArray(r._mandals) && r._mandals.some((m) => mSet.has(String(m).toLowerCase())));
+          const aOk = !aSet || (Array.isArray(r._areas) && r._areas.some((a) => aSet.has(String(a).toLowerCase())));
+          return mOk && aOk;
+        });
+        if (!hasActivity) continue;
+      }
+      const { subject, html, text } = buildDailyReport(
+        stats,
+        (scopedM || scopedA) ? { scopeMandals: scopedM, scopeAreas: scopedA } : {},
+      );
       // The PDF (full roster) rides only the city-wide copy; scoped copies are the
       // short HTML table, same bargain as the per-volunteer copies.
-      const pdf = scoped ? null : dailyReportPdf(stats);
+      const pdf = (scopedM || scopedA) ? null : dailyReportPdf(stats);
       /* eslint-disable no-await-in-loop */
       const res = await queueMail({
         to: bucket.emails,
@@ -159,11 +174,11 @@ async function runDailyReport({ now = new Date(), force = false } = {}) {
         text,
         attachments: pdf ? [pdf] : [],
         kind: 'daily-admin',
-        meta: { date: stats.dateKey, contacts: stats.totals.contacts, calls: stats.totals.calls, mandals: scoped || 'all' },
+        meta: { date: stats.dateKey, contacts: stats.totals.contacts, calls: stats.totals.calls, mandals: scopedM || 'all', areas: scopedA || 'all' },
         settings,
       });
       /* eslint-enable no-await-in-loop */
-      results.admin.push({ mandals: scoped || 'all', ...res });
+      results.admin.push({ mandals: scopedM || 'all', areas: scopedA || 'all', ...res });
     }
   }
 
@@ -291,9 +306,15 @@ async function runPostSabhaReports({ now = new Date(), force = false, eventId = 
       let to = [];
       if (wantAdmin) {
         const evMandal = String(report.event.mandal || '').toLowerCase();
+        const evAreas = [report.event.area, ...(Array.isArray(report.event.areas) ? report.event.areas : [])]
+          .filter(Boolean).map((a) => String(a).toLowerCase());
         const buckets = await resolveReportAudience(settings, { permission: 'receive_postsabha_report', emailType: 'postSabha' });
         to = buckets
-          .filter((b) => b.mandals === null || b.mandals.some((m) => String(m).toLowerCase() === evMandal))
+          .filter((b) => {
+            const mandalOk = !b.mandals || (evMandal && b.mandals.some((m) => String(m).toLowerCase() === evMandal));
+            const areaOk = !b.areas || (evAreas.length > 0 && evAreas.some((ea) => b.areas.some((ba) => String(ba).toLowerCase() === ea)));
+            return mandalOk && areaOk;
+          })
           .flatMap((b) => b.emails);
       }
       const attendanceTakers = wantVolunteer ? await volunteerEmailsFor(report) : [];
@@ -599,19 +620,25 @@ async function runBirthdaySummary({ now = new Date(), force = false } = {}) {
     );
     results.admin = [];
     for (const bucket of buckets) {
-      const scoped = bucket.mandals || null;
-      if (scoped) {
-        const set = new Set(scoped.map((m) => m.toLowerCase()));
-        const anyone = data.birthdays.some((p) => p.mandal && set.has(String(p.mandal).toLowerCase()))
-          || data.anniversaries.some((p) => p.mandal && set.has(String(p.mandal).toLowerCase()));
-        if (!anyone) continue; // nobody to wish in this mandal today
+      const scopedM = bucket.mandals || null;
+      const scopedA = bucket.areas || null;
+      if (scopedM || scopedA) {
+        const mSet = scopedM ? new Set(scopedM.map((m) => m.toLowerCase())) : null;
+        const aSet = scopedA ? new Set(scopedA.map((a) => a.toLowerCase())) : null;
+        const matchesP = (p) => {
+          const mOk = !mSet || (p.mandal && mSet.has(String(p.mandal).toLowerCase()));
+          const aOk = !aSet || (p.area && aSet.has(String(p.area).toLowerCase()));
+          return mOk && aOk;
+        };
+        const anyone = data.birthdays.some(matchesP) || data.anniversaries.some(matchesP);
+        if (!anyone) continue; // nobody to wish in this mandal/area today
       }
-      const pdf = scoped ? null : birthdayPdf(data);
+      const pdf = (scopedM || scopedA) ? null : birthdayPdf(data);
       for (const email of bucket.emails) {
         const vol = volunteerByEmail.get(String(email).toLowerCase()) || null;
         const volunteerName = vol?.name || 'BAPS Jaipur';
         const { subject, html, text } = buildBirthdayReport(data, {
-          ...(scoped ? { scopeMandals: scoped } : {}),
+          ...((scopedM || scopedA) ? { scopeMandals: scopedM, scopeAreas: scopedA } : {}),
           volunteerName,
         });
         /* eslint-disable no-await-in-loop */
@@ -622,11 +649,11 @@ async function runBirthdaySummary({ now = new Date(), force = false } = {}) {
           text,
           attachments: pdf ? [pdf] : [],
           kind: 'birthday',
-          meta: { date: data.dateKey, birthdays: data.birthdays.length, anniversaries: data.anniversaries.length, mandals: scoped || 'all' },
+          meta: { date: data.dateKey, birthdays: data.birthdays.length, anniversaries: data.anniversaries.length, mandals: scopedM || 'all', areas: scopedA || 'all' },
           settings,
         });
         /* eslint-enable no-await-in-loop */
-        results.admin.push({ mandals: scoped || 'all', email, ...res });
+        results.admin.push({ mandals: scopedM || 'all', areas: scopedA || 'all', email, ...res });
       }
     }
   }
