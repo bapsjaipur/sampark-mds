@@ -124,6 +124,9 @@ export default function BatchGenerator({ areas = [], mandals = [], scoped = fals
   // depends on it, so a failed read degrades to "no sabha picked".
   const [events, setEvents] = useState([]);
   const [eventId, setEventId] = useState('');
+  const [perMandalSabha, setPerMandalSabha] = useState(false);
+  const [mandalEventIds, setMandalEventIds] = useState({});
+  const [excludedMandals, setExcludedMandals] = useState({});
   const seededEvent = useRef(false);
 
   useEffect(() => subscribeToEvents(setEvents), []);
@@ -162,12 +165,69 @@ export default function BatchGenerator({ areas = [], mandals = [], scoped = fals
     [visibleEvents, eventId],
   );
 
-  const hasTarget = selectedAreas.length > 0 || selectedMandals.length > 0;
+  // Target mandals for per-mandal Sabha mapping (either explicitly picked or all configured mandals).
+  const targetMandals = useMemo(
+    () => (selectedMandals.length > 0 ? selectedMandals : mandals),
+    [selectedMandals, mandals],
+  );
+
+  // When a single mandal is picked and the user hasn't manually overridden, suggest
+  // an upcoming sabha belonging to that mandal (e.g. Sanyukt Mandal → Sanyukt Sabha).
+  const pickEventForMandal = (m) => {
+    const ml = String(m || '').toLowerCase();
+    return upcoming.find((e) => String(e.mandal || '').toLowerCase() === ml)
+      || upcoming.find((e) => !e.mandal)
+      || upcoming[0]
+      || null;
+  };
+
+  // Seed per-mandal defaults whenever perMandalSabha is turned on or targetMandals changes.
+  useEffect(() => {
+    if (!perMandalSabha || !upcoming.length) return;
+    setMandalEventIds((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      targetMandals.forEach((m) => {
+        if (next[m] === undefined) {
+          const hit = pickEventForMandal(m);
+          next[m] = hit ? hit.id : (eventId || '');
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [perMandalSabha, targetMandals.join('|'), upcoming.length]);
+
+  const eventByMandal = useMemo(() => {
+    if (!perMandalSabha) return null;
+    const map = {};
+    targetMandals.forEach((m) => {
+      const id = mandalEventIds[m] ?? eventId ?? '';
+      const ev = visibleEvents.find((e) => e.id === id) || null;
+      map[m] = { eventId: ev?.id || null, eventDate: ev?.date || null };
+    });
+    return map;
+  }, [perMandalSabha, targetMandals, mandalEventIds, eventId, visibleEvents]);
+
+  const eventByMandalKey = useMemo(
+    () => (eventByMandal ? JSON.stringify(eventByMandal) : ''),
+    [eventByMandal],
+  );
+
+  const effectiveMandals = useMemo(() => {
+    if (!perMandalSabha) return selectedMandals;
+    return targetMandals.filter((m) => !excludedMandals[m]);
+  }, [perMandalSabha, selectedMandals, targetMandals, excludedMandals]);
+
+  const hasTarget = perMandalSabha
+    ? effectiveMandals.length > 0
+    : (selectedAreas.length > 0 || selectedMandals.length > 0);
 
   // Stable primitives so the effect doesn't re-fire on every render just because
   // the arrays are new objects with the same contents.
   const areaKey = selectedAreas.join('|');
-  const mandalKey = selectedMandals.join('|');
+  const mandalKey = effectiveMandals.join('|');
 
   useEffect(() => {
     setResult(null);
@@ -178,7 +238,7 @@ export default function BatchGenerator({ areas = [], mandals = [], scoped = fals
     // generateBatches, so the numbers below are the numbers you will get.
     previewBatchGeneration({
       areas: selectedAreas,
-      mandals: selectedMandals,
+      mandals: effectiveMandals,
       groupBy,
       batchSize: Number(batchSize),
       onlyUncalled,
@@ -188,13 +248,14 @@ export default function BatchGenerator({ areas = [], mandals = [], scoped = fals
       batchRows,
       topUpExisting,
       eventId: eventId || null,
+      eventByMandal,
     })
       .then((res) => { if (!cancelled) setPreview(res); })
       .catch((err) => !cancelled && showToast({ type: 'error', message: err.message }))
       .finally(() => !cancelled && setPreviewing(false));
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [areaKey, mandalKey, groupBy, batchSize, onlyUncalled, skipAlreadyBatched, requirePhone, onlyCallingPool, topUpExisting, eventId, hasTarget, refreshKey]);
+  }, [areaKey, mandalKey, groupBy, batchSize, onlyUncalled, skipAlreadyBatched, requirePhone, onlyCallingPool, topUpExisting, eventId, eventByMandalKey, hasTarget, refreshKey]);
 
   // ── Start a new round ─────────────────────────────────────────────────────
   // Clears the outcome on everyone the preview just counted as already called,
@@ -245,7 +306,7 @@ export default function BatchGenerator({ areas = [], mandals = [], scoped = fals
     try {
       const res = await generateBatches({
         areas: selectedAreas,
-        mandals: selectedMandals,
+        mandals: effectiveMandals,
         groupBy,
         batchSize: Number(batchSize),
         onlyUncalled,
@@ -257,6 +318,7 @@ export default function BatchGenerator({ areas = [], mandals = [], scoped = fals
         topUpExisting,
         eventId: eventId || null,
         eventDate: selectedEvent?.date || null,
+        eventByMandal,
       });
       setResult(res);
       const grew = res.toppedUpContacts || 0;
@@ -343,36 +405,110 @@ export default function BatchGenerator({ areas = [], mandals = [], scoped = fals
           outside the filter block — this is a label on the round, not a filter
           on the contacts. */}
       <div className="mb-4 rounded-xl border border-sky-100 bg-sky-50/40 p-3">
-        <Label>
-          <span className="inline-flex items-center gap-1.5">
-            <CalendarCheck className="h-3.5 w-3.5 text-sky-600" /> Calling for which sabha
-          </span>
-        </Label>
-        <Select
-          className="mt-1.5"
-          value={eventId}
-          onChange={(e) => setEventId(e.target.value)}
-        >
-          <option value="">Not for a particular sabha</option>
-          {upcoming.length > 0 && (
-            <optgroup label="Coming up">
-              {upcoming.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.date} — {e.title || 'Sabha'}{e.mandal ? ` (${e.mandal})` : ''}
-                </option>
-              ))}
-            </optgroup>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Label>
+            <span className="inline-flex items-center gap-1.5">
+              <CalendarCheck className="h-3.5 w-3.5 text-sky-600" /> Calling for which sabha
+            </span>
+          </Label>
+          {targetMandals.length > 1 && groupBy !== GROUP_BY.AREA && (
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-sky-800">
+              <input
+                type="checkbox"
+                checked={perMandalSabha}
+                onChange={(e) => setPerMandalSabha(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-sky-300 text-sky-600 focus:ring-sky-500"
+              />
+              Different sabha per mandal
+            </label>
           )}
-          {past.length > 0 && (
-            <optgroup label="Already happened">
-              {past.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.date} — {e.title || 'Sabha'}{e.mandal ? ` (${e.mandal})` : ''}
-                </option>
-              ))}
-            </optgroup>
-          )}
-        </Select>
+        </div>
+
+        {!perMandalSabha ? (
+          <Select
+            className="mt-1.5"
+            value={eventId}
+            onChange={(e) => setEventId(e.target.value)}
+          >
+            <option value="">Not for a particular sabha</option>
+            {upcoming.length > 0 && (
+              <optgroup label="Coming up">
+                {upcoming.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.date} — {e.title || 'Sabha'}{e.mandal ? ` (${e.mandal})` : ''}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {past.length > 0 && (
+              <optgroup label="Already happened">
+                {past.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.date} — {e.title || 'Sabha'}{e.mandal ? ` (${e.mandal})` : ''}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </Select>
+        ) : (
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            {targetMandals.map((m) => {
+              const ml = m.toLowerCase();
+              const matchingUpcoming = upcoming.filter((e) => !e.mandal || String(e.mandal).toLowerCase() === ml);
+              const otherUpcoming = upcoming.filter((e) => e.mandal && String(e.mandal).toLowerCase() !== ml);
+              const val = mandalEventIds[m] ?? '';
+              const included = !excludedMandals[m];
+              return (
+                <div key={m} className={cn('rounded-lg border p-2 transition-opacity', included ? 'border-sky-200/80 bg-white' : 'border-slate-200 bg-slate-50/70 opacity-60')}>
+                  <label className="mb-1 flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={included}
+                      onChange={() => setExcludedMandals((prev) => ({ ...prev, [m]: !prev[m] }))}
+                      className="h-3.5 w-3.5 rounded border-slate-300 text-orange-600 focus:ring-orange-500"
+                    />
+                    <span className="truncate">{m}</span>
+                    {!included && <span className="ml-auto text-[10px] font-normal text-slate-400">Skipped</span>}
+                  </label>
+                  <Select
+                    disabled={!included}
+                    value={val}
+                    onChange={(e) => setMandalEventIds((prev) => ({ ...prev, [m]: e.target.value }))}
+                  >
+                    <option value="">Not for a particular sabha</option>
+                    {matchingUpcoming.length > 0 && (
+                      <optgroup label={`${m} / General`}>
+                        {matchingUpcoming.map((e) => (
+                          <option key={e.id} value={e.id}>
+                            {e.date} — {e.title || 'Sabha'}{e.mandal ? ` (${e.mandal})` : ''}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {otherUpcoming.length > 0 && (
+                      <optgroup label="Other mandals">
+                        {otherUpcoming.map((e) => (
+                          <option key={e.id} value={e.id}>
+                            {e.date} — {e.title || 'Sabha'} ({e.mandal})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {past.length > 0 && (
+                      <optgroup label="Already happened">
+                        {past.map((e) => (
+                          <option key={e.id} value={e.id}>
+                            {e.date} — {e.title || 'Sabha'}{e.mandal ? ` (${e.mandal})` : ''}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </Select>
+                </div>
+              );
+            })}
+          </div>
+        )}
         <p className="mt-1.5 text-[11px] leading-snug text-slate-500">
           {selectedEvent ? (
             <>

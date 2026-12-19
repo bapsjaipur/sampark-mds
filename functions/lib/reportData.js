@@ -503,10 +503,19 @@ async function buildBirthdayData({ now = new Date(), templates = {} } = {}) {
   const day = istDayBounds(now);
   const parts = istParts(now);
 
-  const [dobSnap, annSnap] = await Promise.all([
+  const [dobSnap, annSnap, mandalSnap] = await Promise.all([
     db.collection('individuals').where('dobMonthDay', '==', day.monthDay).get(),
     db.collection('individuals').where('anniversaryMonthDay', '==', day.monthDay).get(),
+    db.collection('mandals').get().catch(() => null),
   ]);
+
+  const mandalGenderByName = new Map();
+  if (mandalSnap) {
+    mandalSnap.forEach((d) => {
+      const m = d.data();
+      if (m?.name && m?.gender) mandalGenderByName.set(String(m.name).trim().toLowerCase(), m.gender);
+    });
+  }
 
   const bTemplate = templates.birthdayTemplate || DEFAULT_BIRTHDAY_TEMPLATE;
   const aTemplate = templates.anniversaryTemplate || DEFAULT_ANNIVERSARY_TEMPLATE;
@@ -514,11 +523,13 @@ async function buildBirthdayData({ now = new Date(), templates = {} } = {}) {
   const birthdays = dobSnap.docs.map((d) => {
     const i = { id: d.id, ...d.data() };
     const age = yearsSince(i.dob, parts);
+    const mandalGender = mandalGenderByName.get(String(i.mandal || '').trim().toLowerCase()) || '';
     return {
       id: i.id,
       name: i.name || 'Unknown contact',
       mobile: i.mobile || '',
       mandal: i.mandal || '',
+      mandalGender,
       // Phase 44: carry area so the per-volunteer birthday fan-out can scope by it.
       area: i.area || '',
       // Phase 48: household members store no own `area` (it lives on the household);
@@ -531,18 +542,20 @@ async function buildBirthdayData({ now = new Date(), templates = {} } = {}) {
       // to). Costs nothing — already on the document in hand.
       volunteerId: i.volunteerId || null,
       age,
-      waUrl: buildWhatsAppUrl({ mobile: i.mobile, template: bTemplate, contact: i, extra: { age } }),
+      waUrl: buildWhatsAppUrl({ mobile: i.mobile, template: bTemplate, contact: i, extra: { age, mandalGender } }),
     };
   }).sort((a, b) => a.name.localeCompare(b.name));
 
   const anniversaries = annSnap.docs.map((d) => {
     const i = { id: d.id, ...d.data() };
     const years = yearsSince(i.anniversary, parts);
+    const mandalGender = mandalGenderByName.get(String(i.mandal || '').trim().toLowerCase()) || '';
     return {
       id: i.id,
       name: i.name || 'Unknown contact',
       mobile: i.mobile || '',
       mandal: i.mandal || '',
+      mandalGender,
       // Phase 44: carry area so the per-volunteer birthday fan-out can scope by it.
       area: i.area || '',
       householdId: i.householdId || null,
@@ -550,7 +563,7 @@ async function buildBirthdayData({ now = new Date(), templates = {} } = {}) {
       // Phase 50: see the birthday block above — carried for the Santo report.
       volunteerId: i.volunteerId || null,
       years,
-      waUrl: buildWhatsAppUrl({ mobile: i.mobile, template: aTemplate, contact: i, extra: { years } }),
+      waUrl: buildWhatsAppUrl({ mobile: i.mobile, template: aTemplate, contact: i, extra: { years, mandalGender } }),
     };
   }).sort((a, b) => a.name.localeCompare(b.name));
 
@@ -572,7 +585,15 @@ async function buildBirthdayData({ now = new Date(), templates = {} } = {}) {
     }
   }
 
-  return { dateKey: day.dateKey, dateLabel: day.label, monthDay: day.monthDay, birthdays, anniversaries };
+  return {
+    dateKey: day.dateKey,
+    dateLabel: day.label,
+    monthDay: day.monthDay,
+    birthdays,
+    anniversaries,
+    birthdayTemplate: bTemplate,
+    anniversaryTemplate: aTemplate,
+  };
 }
 
 /** settings/messageTemplate, defaults applied. */

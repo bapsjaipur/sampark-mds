@@ -18,6 +18,7 @@ const EXACT = {
   "/santo-schedule": "Santo Schedule",
   "/my-contacts": "My Contacts",
   "/events": "Events",
+  "/shivir": "Shivir (Seminar)",
   "/bal-mandal": "Bal Mandal",
   "/bal-mandal/promotion": "Standard Promotion",
   "/admin/dashboard": "Dashboard",
@@ -34,6 +35,7 @@ const EXACT = {
 const PREFIX = [
   ["/households/", "Household"],
   ["/contacts/", "Contact"],
+  ["/shivir/display/", "Shivir Stage Display"],
 ];
 
 export function titleForPath(pathname) {

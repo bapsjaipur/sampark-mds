@@ -1018,6 +1018,7 @@ export default function PadhramaniPage() {
   const { showToast } = useToast();
   const [events, setEvents] = useState([]);
   const [dbCampaigns, setDbCampaigns] = useState([]);
+  const [dbCampaignMeta, setDbCampaignMeta] = useState({});
   const [globalHouseholdCount, setGlobalHouseholdCount] = useState(0);
   const [loading, setLoading] = useState(true);
 
@@ -1064,23 +1065,54 @@ export default function PadhramaniPage() {
     );
 
     const unsubCampaigns = onSnapshot(collection(db, "campaigns"), (snap) => {
-      setDbCampaigns(snap.docs.map(d => d.data().name));
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      setDbCampaigns(list.map((c) => c.name).filter(Boolean));
+      const meta = {};
+      list.forEach((c) => {
+        if (c.name) meta[c.name] = { startDate: c.startDate || '', endDate: c.endDate || '' };
+      });
+      setDbCampaignMeta(meta);
     });
 
     return () => { unsubEvents(); unsubCampaigns(); };
   }, [isAdmin, currentUser?.id]);
 
-  // Determine available campaign options dynamically to avoid losing older ones
+  // Determine available campaign options dynamically, prioritizing currently
+  // active campaigns (by startDate/endDate) for today's date.
   const campaignOptions = useMemo(() => {
-    const existingCampaigns = events.map(e => e.campaign).filter(Boolean);
-    const unionSet = new Set([...dbCampaigns, ...existingCampaigns]);
+    const existingCampaigns = events.map((e) => e.campaign).filter(Boolean);
+    const seen = new Map();
+    [...dbCampaigns, ...existingCampaigns].forEach((raw) => {
+      const clean = String(raw || '').trim();
+      if (!clean || clean.toLowerCase() === 'uncategorized') return;
+      const key = clean.toLowerCase();
+      if (!seen.has(key)) seen.set(key, clean);
+    });
+    const todayIso = todayStr();
 
-    // Convert to array and sort descending (so newest year/alphabetical stays top)
-    const sorted = [...unionSet].sort((a, b) => b.localeCompare(a));
+    const rankOf = (name) => {
+      const m = dbCampaignMeta[name];
+      if (!m || (!m.startDate && !m.endDate)) return 2; // undated
+      const s = m.startDate || '';
+      const e = m.endDate || '';
+      if ((!s || s <= todayIso) && (!e || e >= todayIso)) return 0; // active today
+      if (s && s > todayIso) return 1; // upcoming
+      return 3; // ended
+    };
+
+    const sorted = [...seen.values()].sort((a, b) => {
+      const ra = rankOf(a);
+      const rb = rankOf(b);
+      if (ra !== rb) return ra - rb;
+      const sa = dbCampaignMeta[a]?.startDate || '';
+      const sb = dbCampaignMeta[b]?.startDate || '';
+      if (sa !== sb) return sb.localeCompare(sa);
+      return b.localeCompare(a);
+    });
 
     // Always append "Uncategorized" at the very end
     return [...sorted, 'Uncategorized'];
-  }, [events, dbCampaigns]);
+  }, [events, dbCampaigns, dbCampaignMeta]);
 
   // Persist campaign selection on change, and auto-select a smart default on load
   useEffect(() => {

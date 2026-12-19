@@ -81,14 +81,28 @@ export function normalizePhone(mobile) {
 export const TEMPLATE_PLACEHOLDERS = [
   { token: '{{name}}', description: 'Contact’s full name' },
   { token: '{{firstName}}', description: 'Contact’s first name only' },
+  { token: '{{bhaiBen}}', description: 'Bhai / Ben / Ji based on Mandal gender (Male → Bhai, Female → Ben)' },
   { token: '{{mandal}}', description: 'Contact’s mandal' },
   { token: '{{area}}', description: 'Contact’s area' },
-  { token: '{{volunteer}}', description: 'Your name (the signed-in volunteer)' },
+  { token: '{{volunteer}}', description: 'Your name (the signed-in or emailed volunteer)' },
   { token: '{{event}}', description: 'Upcoming event title, if one is passed in' },
   { token: '{{date}}', description: 'Upcoming event date, if one is passed in' },
   { token: '{{age}}', description: 'Age they are turning (birthday messages only)' },
   { token: '{{years}}', description: 'Years married (anniversary messages only)' },
 ];
+
+const FEMALE_MANDAL_RE = /\b(mahila|yuvati|balika)\b/i;
+const MALE_MANDAL_RE = /\b(yuvak|sanyukt|bal|sishu)\b/i;
+
+export function resolveBhaiBen(contact = {}, extra = {}) {
+  const g = String(extra.mandalGender || extra.gender || contact.gender || '').trim().toLowerCase();
+  if (g === 'male' || g === 'm') return 'Bhai';
+  if (g === 'female' || g === 'f') return 'Ben';
+  const mandal = String(contact.mandal || '').trim();
+  if (FEMALE_MANDAL_RE.test(mandal)) return 'Ben';
+  if (MALE_MANDAL_RE.test(mandal)) return 'Bhai';
+  return 'Ji';
+}
 
 /**
  * fillTemplate(template, contact, extra)
@@ -103,6 +117,7 @@ export function fillTemplate(template, contact = {}, extra = {}) {
   const values = {
     name: name || 'ji',
     firstName: name.split(/\s+/)[0] || 'ji',
+    bhaiBen: resolveBhaiBen(contact, extra),
     mandal: String(contact.mandal || '').trim(),
     area: String(contact.area || '').trim(),
     volunteer: String(extra.volunteerName || '').trim(),

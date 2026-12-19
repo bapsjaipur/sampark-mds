@@ -201,7 +201,9 @@ async function buildSkBatchReports({ eventId, now = new Date() }) {
     // skReport reads the volunteer docs raw (getDocsByIds), so it can't lean on
     // the mailer loader's gate; a karyakar with the switch OFF gets no SK calling
     // list, same as every other report. Default ON (undefined/true).
-    const emailOn = v.reportEmailEnabled !== false && isDeliverable(v.reportEmail);
+    const emailOn = v.reportEmailEnabled !== false
+      && !(v.emailPrefs && v.emailPrefs.postSabha === false)
+      && isDeliverable(v.reportEmail);
     reports.push({
       volunteerId,
       volunteerName: v.name || 'Karyakarta',

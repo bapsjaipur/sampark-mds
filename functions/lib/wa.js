@@ -44,11 +44,25 @@ function normalizePhone(mobile) {
   return digits.length === 10 ? digits : '';
 }
 
+const FEMALE_MANDAL_RE = /\b(mahila|yuvati|balika)\b/i;
+const MALE_MANDAL_RE = /\b(yuvak|sanyukt|bal|sishu)\b/i;
+
+function resolveBhaiBen(contact = {}, extra = {}) {
+  const g = String(extra.mandalGender || extra.gender || contact.gender || '').trim().toLowerCase();
+  if (g === 'male' || g === 'm') return 'Bhai';
+  if (g === 'female' || g === 'f') return 'Ben';
+  const mandal = String(contact.mandal || '').trim();
+  if (FEMALE_MANDAL_RE.test(mandal)) return 'Ben';
+  if (MALE_MANDAL_RE.test(mandal)) return 'Bhai';
+  return 'Ji';
+}
+
 function fillTemplate(template, contact = {}, extra = {}) {
   const name = String(contact.name || '').trim();
   const values = {
     name: name || 'ji',
     firstName: name.split(/\s+/)[0] || 'ji',
+    bhaiBen: resolveBhaiBen(contact, extra),
     mandal: String(contact.mandal || '').trim(),
     area: String(contact.area || '').trim(),
     volunteer: String(extra.volunteerName || '').trim(),

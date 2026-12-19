@@ -1,24 +1,27 @@
 // src/components/ui/Modal.jsx — Attio-style: minimal chrome, 1px borders,
 // no heavy shadows, generous whitespace.
 import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
 export default function Modal({ open, onClose, title, children, size = "md" }) {
   const dialogRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e) => e.key === "Escape" && onClose();
+    const onKey = (e) => e.key === "Escape" && onCloseRef.current?.();
     document.addEventListener("keydown", onKey);
     dialogRef.current?.focus();
     return () => document.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
   const widths = { sm: "max-w-sm", md: "max-w-lg", lg: "max-w-2xl" };
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 backdrop-blur-[2px] sm:items-center sm:px-4"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
@@ -48,6 +51,7 @@ export default function Modal({ open, onClose, title, children, size = "md" }) {
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-5">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

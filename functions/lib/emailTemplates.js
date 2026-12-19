@@ -16,6 +16,8 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
+const { buildWhatsAppUrl } = require('./wa');
+
 const ORANGE = '#ea580c';
 const SLATE = '#0f172a';
 const MUTED = '#64748b';
@@ -120,18 +122,19 @@ function table(headers, rows) {
  */
 function buildDailyReport(stats, opts = {}) {
   const solo = opts.forVolunteer || null;
-  // PHASE 52 — the mandal-scoped copy. Keep only the volunteers whose own
-  // mandal(s) (perVolunteer row `_mandals`, set by the caller) overlap the
-  // recipient's, and recompute the tiles/totals from that subset so a Yuvak head
-  // sees Yuvak's numbers, not the city's. Batch "pending" is city-wide, so it is
-  // dropped from a scoped copy rather than shown misleadingly.
+  // PHASE 52 — the mandal/area-scoped copy. Keep only the volunteers whose own
+  // mandal(s) and area(s) overlap the recipient's, and recompute the tiles/totals.
   const scopeMandals = Array.isArray(opts.scopeMandals) && opts.scopeMandals.length ? opts.scopeMandals : null;
+  const scopeAreas = Array.isArray(opts.scopeAreas) && opts.scopeAreas.length ? opts.scopeAreas : null;
   let scopeLabel = '';
-  if (scopeMandals) {
-    const set = new Set(scopeMandals.map((m) => String(m).toLowerCase()));
-    const rows = (stats.perVolunteer || []).filter(
-      (v) => Array.isArray(v._mandals) && v._mandals.some((m) => set.has(String(m).toLowerCase())),
-    );
+  if (scopeMandals || scopeAreas) {
+    const mSet = scopeMandals ? new Set(scopeMandals.map((m) => String(m).toLowerCase())) : null;
+    const aSet = scopeAreas ? new Set(scopeAreas.map((a) => String(a).toLowerCase())) : null;
+    const rows = (stats.perVolunteer || []).filter((v) => {
+      const mOk = !mSet || (Array.isArray(v._mandals) && v._mandals.some((m) => mSet.has(String(m).toLowerCase())));
+      const aOk = !aSet || (Array.isArray(v._areas) && v._areas.some((a) => aSet.has(String(a).toLowerCase())));
+      return mOk && aOk;
+    });
     const statusCounts = {};
     let contacts = 0;
     let calls = 0;
@@ -141,7 +144,8 @@ function buildDailyReport(stats, opts = {}) {
       Object.entries(r.statusCounts || {}).forEach(([k, n]) => { statusCounts[k] = (statusCounts[k] || 0) + n; });
     });
     stats = { ...stats, perVolunteer: rows, totals: { contacts, calls, statusCounts }, pending: { total: 0, unassignedBatches: 0 } };
-    scopeLabel = ` · ${scopeMandals.join(' + ')}`;
+    const partsLabel = [scopeMandals && scopeMandals.join(' + '), scopeAreas && scopeAreas.join(' + ')].filter(Boolean).join(' · ');
+    scopeLabel = partsLabel ? ` · ${partsLabel}` : '';
   }
   const mine = solo ? (stats.perVolunteer.find((v) => v.volunteerId === solo.id) || null) : null;
 
@@ -232,6 +236,39 @@ function buildDailyReport(stats, opts = {}) {
  */
 function buildPostSabhaReport(report, opts = {}) {
   const solo = opts.forVolunteer || null;
+  const waVolunteerName = (solo && solo.name) || opts.volunteerName || '';
+  // When rendering a per-recipient birthday email, rebuild each row's WhatsApp
+  // link with that recipient's own name so {{volunteer}} in the template fills in.
+  if (waVolunteerName) {
+    if (data.birthdayTemplate) {
+      data = {
+        ...data,
+        birthdays: (data.birthdays || []).map((p) => ({
+          ...p,
+          waUrl: buildWhatsAppUrl({
+            mobile: p.mobile,
+            template: data.birthdayTemplate,
+            contact: p,
+            extra: { age: p.age, mandalGender: p.mandalGender, volunteerName: waVolunteerName },
+          }),
+        })),
+      };
+    }
+    if (data.anniversaryTemplate) {
+      data = {
+        ...data,
+        anniversaries: (data.anniversaries || []).map((p) => ({
+          ...p,
+          waUrl: buildWhatsAppUrl({
+            mobile: p.mobile,
+            template: data.anniversaryTemplate,
+            contact: p,
+            extra: { years: p.years, mandalGender: p.mandalGender, volunteerName: waVolunteerName },
+          }),
+        })),
+      };
+    }
+  }
   const heading = `${report.event.title} — attendance`;
   const parts = [];
 
@@ -463,18 +500,58 @@ function waButton(url, label) {
  */
 function buildBirthdayReport(data, opts = {}) {
   const solo = opts.forVolunteer || null;
+  const waVolunteerName = (solo && solo.name) || opts.volunteerName || '';
+  // When rendering a per-recipient birthday email, rebuild each row's WhatsApp
+  // link with that recipient's own name so {{volunteer}} in the template fills in.
+  if (waVolunteerName) {
+    if (data.birthdayTemplate) {
+      data = {
+        ...data,
+        birthdays: (data.birthdays || []).map((p) => ({
+          ...p,
+          waUrl: buildWhatsAppUrl({
+            mobile: p.mobile,
+            template: data.birthdayTemplate,
+            contact: p,
+            extra: { age: p.age, mandalGender: p.mandalGender, volunteerName: waVolunteerName },
+          }),
+        })),
+      };
+    }
+    if (data.anniversaryTemplate) {
+      data = {
+        ...data,
+        anniversaries: (data.anniversaries || []).map((p) => ({
+          ...p,
+          waUrl: buildWhatsAppUrl({
+            mobile: p.mobile,
+            template: data.anniversaryTemplate,
+            contact: p,
+            extra: { years: p.years, mandalGender: p.mandalGender, volunteerName: waVolunteerName },
+          }),
+        })),
+      };
+    }
+  }
   // Phase 50 — the Santo copy: the same report, narrowed to KARYEKARS in the
   // Santo's own mandal(s), with wording that says so. { name, mandals: [] }.
   const santo = opts.forSanto || null;
   // Phase 52 — the mandal-scoped admin copy: filter the lists to contacts whose
   // mandal is one of these, so a Yuvak head's birthday email carries only Yuvak.
   const scopeMandals = Array.isArray(opts.scopeMandals) && opts.scopeMandals.length ? opts.scopeMandals : null;
+  const scopeAreas = Array.isArray(opts.scopeAreas) && opts.scopeAreas.length ? opts.scopeAreas : null;
   let scopeLabel = '';
-  if (scopeMandals) {
-    const set = new Set(scopeMandals.map((m) => String(m).toLowerCase()));
-    const keep = (p) => p.mandal && set.has(String(p.mandal).toLowerCase());
+  if (scopeMandals || scopeAreas) {
+    const mSet = scopeMandals ? new Set(scopeMandals.map((m) => String(m).toLowerCase())) : null;
+    const aSet = scopeAreas ? new Set(scopeAreas.map((a) => String(a).toLowerCase())) : null;
+    const keep = (p) => {
+      const mOk = !mSet || (p.mandal && mSet.has(String(p.mandal).toLowerCase()));
+      const aOk = !aSet || (p.area && aSet.has(String(p.area).toLowerCase()));
+      return mOk && aOk;
+    };
     data = { ...data, birthdays: (data.birthdays || []).filter(keep), anniversaries: (data.anniversaries || []).filter(keep) };
-    scopeLabel = ` · ${scopeMandals.join(' + ')}`;
+    const partsLabel = [scopeMandals && scopeMandals.join(' + '), scopeAreas && scopeAreas.join(' + ')].filter(Boolean).join(' · ');
+    scopeLabel = partsLabel ? ` · ${partsLabel}` : '';
   }
   const heading = `Birthdays & anniversaries${scopeLabel} — ${data.dateLabel}`;
   const parts = [];

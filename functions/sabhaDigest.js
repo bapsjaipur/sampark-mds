@@ -34,7 +34,7 @@
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 
 const {
-  getEmailSettings, resolveReportAudience, loadMailableVolunteers, queueMail,
+  getEmailSettings, resolveReportAudience, loadMailableVolunteers, queueMail, wantsEmailType,
 } = require('./lib/mailer');
 const { buildSabhaCoverageReport } = require('./lib/emailTemplates');
 const { loadSabhaCoverage, DEFAULT_WEEKS_BACK } = require('./lib/sabhaCoverage');
@@ -129,21 +129,27 @@ async function runSabhaDigest({ now = new Date(), force = false, weeksBack = DEF
     } else {
       // PHASE 52 — holders of receive_sabha_coverage, each mailed only their own
       // mandal(s)' schedules; an unrestricted role gets the whole-city digest.
-      const buckets = await resolveReportAudience(settings, { permission: 'receive_sabha_coverage' });
+      const buckets = await resolveReportAudience(settings, { permission: 'receive_sabha_coverage', emailType: 'sabhaDigest' });
       results.admin = [];
       for (const bucket of buckets) {
-        const scoped = bucket.mandals || null;
+        const scopedM = bucket.mandals || null;
+        const scopedA = bucket.areas || null;
         let dd = data;
-        if (scoped) {
-          const set = new Set(scoped.map((m) => m.toLowerCase()));
+        if (scopedM || scopedA) {
+          const mSet = scopedM ? new Set(scopedM.map((m) => m.toLowerCase())) : null;
+          const aSet = scopedA ? new Set(scopedA.map((a) => a.toLowerCase())) : null;
           const mine = data.rows.filter((r) => {
             const m = r.mandal === '—' ? '' : String(r.mandal || '').toLowerCase();
-            return m && set.has(m);
+            const a = r.area === '—' ? '' : String(r.area || '').toLowerCase();
+            const mOk = !mSet || (m && mSet.has(m));
+            const aOk = !aSet || (a && aSet.has(a));
+            return mOk && aOk;
           });
-          if (!mine.length) continue; // this mandal has no schedules in the window
+          if (!mine.length) continue; // this mandal/area has no schedules in the window
           dd = narrow(data, mine);
         }
-        const { subject, html, text } = buildSabhaCoverageReport(dd, { ...opts, scopeLabel: scoped ? scoped.join(' + ') : '' });
+        const scopeLabel = [scopedM && scopedM.join(' + '), scopedA && scopedA.join(' + ')].filter(Boolean).join(' · ');
+        const { subject, html, text } = buildSabhaCoverageReport(dd, { ...opts, scopeLabel });
         /* eslint-disable no-await-in-loop */
         const res = await queueMail({
           to: bucket.emails,
@@ -152,12 +158,12 @@ async function runSabhaDigest({ now = new Date(), force = false, weeksBack = DEF
           text,
           kind: 'sabha-digest',
           meta: {
-            from: data.from, to: data.to, schedules: (dd.totals || {}).schedules, held: (dd.totals || {}).held, missed: (dd.totals || {}).missed, followUp: (dd.totals || {}).followUp, mandals: scoped || 'all',
+            from: data.from, to: data.to, schedules: (dd.totals || {}).schedules, held: (dd.totals || {}).held, missed: (dd.totals || {}).missed, followUp: (dd.totals || {}).followUp, mandals: scopedM || 'all', areas: scopedA || 'all',
           },
           settings,
         });
         /* eslint-enable no-await-in-loop */
-        results.admin.push({ mandals: scoped || 'all', ...res });
+        results.admin.push({ mandals: scopedM || 'all', areas: scopedA || 'all', ...res });
       }
     }
   }
@@ -170,7 +176,7 @@ async function runSabhaDigest({ now = new Date(), force = false, weeksBack = DEF
       // sabha — the same one firestore.rules requires to create the schedule in
       // the first place. Asking for a different one here would mean the person
       // who set the sabha up is not the person told when it stops happening.
-      .filter((v) => v.permissions.includes('manage_events'))
+      .filter((v) => v.permissions.includes('manage_events') && wantsEmailType(v, 'sabhaDigest'))
       .map((v) => ({
         person: v,
         scope: resolveScope({ volunteer: v, roles: v.roles, permissions: v.permissions }),

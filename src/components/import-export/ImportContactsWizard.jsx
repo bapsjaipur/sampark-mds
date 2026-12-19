@@ -91,7 +91,11 @@ export default function ImportContactsWizard({ open, onClose, mode = 'household'
     const reader = new FileReader();
     reader.onload = (evt) => {
       try {
-        const wb = XLSX.read(evt.target.result, { type: 'array', cellDates: true });
+        // Do NOT pass cellDates:true — SheetJS 0.18.5 converts Excel serial dates
+        // into local-time Date objects with a ~10s LMT offset in IST (e.g.
+        // 2010-12-15 becomes 2010-12-14 23:59:50), shifting every DOB back 1 day.
+        // Keeping serial numbers lets parseSheetDate() convert them in UTC.
+        const wb = XLSX.read(evt.target.result, { type: 'array' });
         const sheet = wb.Sheets[wb.SheetNames[0]];
         const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
         if (rows.length === 0) { showToast({ type: 'error', message: 'No rows found in that file.' }); return; }

@@ -1032,5 +1032,52 @@ service cloud.firestore {
     match /googleOAuthStates/{nonce} {
       allow read, write: if false;
     }
+
+    // ---------------------------------------------------------------------
+    // shivirs/{shivirId} + subcollections (sessions, roster, attendance):
+    // Dedicated annual Seminar (Shivir) module supporting all Mandals
+    // (single or mixed), multi-day sessions, Excel Unique_ID rosters, and
+    // offline-first gate attendance scanning.
+    // ---------------------------------------------------------------------
+    match /shivirs/{shivirId} {
+      function canReadShivir() {
+        return ctx().perms.hasAny(['shivir_admin', 'shivir_attendance', 'manage_users', 'manage_roles']);
+      }
+      function isShivirAdmin() {
+        return ctx().perms.hasAny(['shivir_admin', 'manage_users', 'manage_roles']);
+      }
+      function canMarkShivirAttendance() {
+        return ctx().perms.hasAny(['shivir_admin', 'shivir_attendance', 'manage_users', 'manage_roles']);
+      }
+
+      allow read: if volunteerExists() && canReadShivir();
+      allow create, update, delete: if volunteerExists() && isShivirAdmin();
+
+      match /sessions/{sessionId} {
+        allow read: if volunteerExists() && canReadShivir();
+        allow create, update, delete: if volunteerExists() && isShivirAdmin();
+      }
+
+      match /roster/{uniqueId} {
+        allow read: if volunteerExists() && canReadShivir();
+        allow create, delete: if volunteerExists() && isShivirAdmin();
+        allow update: if volunteerExists() && canMarkShivirAttendance();
+      }
+
+      match /attendance/{logId} {
+        allow read: if volunteerExists() && canReadShivir();
+        allow create, update, delete: if volunteerExists() && canMarkShivirAttendance();
+      }
+
+      match /agenda/{itemId} {
+        allow read: if volunteerExists() && canReadShivir();
+        allow create, update, delete: if volunteerExists() && isShivirAdmin();
+      }
+
+      match /stageTimer/{docId} {
+        allow read: if true;
+        allow create, update, delete: if volunteerExists() && isShivirAdmin();
+      }
+    }
   }
 }

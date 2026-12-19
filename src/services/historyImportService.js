@@ -92,10 +92,10 @@ export function parseSheetDate(value) {
   }
 
   // Excel/Sheets serial day number. The epoch is 1899-12-30 (Lotus 1-2-3's
-  // leap-year bug, which Excel kept and Sheets copied). The window rules out
-  // ordinary counts like "12" or a year like "2024" being read as a date.
-  if (typeof value === 'number' && value > 20000 && value < 60000) {
-    const ms = Math.round((value - 25569) * 86400000);
+  // leap-year bug, which Excel kept and Sheets copied). The window (> 5000, i.e.
+  // after 1913) rules out ordinary counts or 4-digit years like "2024".
+  if (typeof value === 'number' && value > 5000 && value < 60000) {
+    const ms = Math.round((Math.floor(value) - 25569) * 86400000);
     const d = new Date(ms);
     return iso(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
   }
@@ -258,12 +258,13 @@ export function parseSheetDuration(value) {
  * sheets, and the one holding the sabha titles is not the first.
  *
  * `raw: false` is deliberate for the CONTACT sheet — it hands back the displayed
- * text, which is what a name or an address should be. Dates and times are read
- * with `cellDates` so they arrive as Date objects rather than serials wherever
- * Excel actually marked the cell as a date.
+ * text, which is what a name or an address should be. Dates and times are kept
+ * as raw Excel serial numbers (no `cellDates: true`, which in SheetJS shifts
+ * IST dates back to 23:59:50 of the previous day) so `parseSheetDate` /
+ * `parseSheetTime` convert them accurately.
  */
 export function readImportWorkbook(XLSX, arrayBuffer) {
-  const wb = XLSX.read(arrayBuffer, { type: 'array', cellDates: true });
+  const wb = XLSX.read(arrayBuffer, { type: 'array' });
   return {
     sheetNames: wb.SheetNames.slice(),
     /** Objects keyed by header, blanks as ''. */
