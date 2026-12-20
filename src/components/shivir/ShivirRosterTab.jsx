@@ -202,11 +202,12 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
 
   const confirmImport = async () => {
     if (!previewRows?.length) return;
-    const validRows = previewRows.filter((r) => r.uniqueId && r.fullName);
+    const validRows = previewRows.filter((r) => r.uniqueId);
     if (!validRows.length) {
-      showToast({ type: 'error', message: 'No valid rows with Unique_ID and Full_Name found. Check column mapping.' });
+      showToast({ type: 'error', message: 'No valid rows with Unique_ID found. Check column mapping.' });
       return;
     }
+    const blankCount = validRows.filter((r) => !r.fullName).length;
     setImporting(true);
     try {
       const mergedCustomCols = Array.from(new Set([...rosterCustomCols, ...customColsInImport]));
@@ -214,7 +215,12 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
         generateTokens: Boolean(shivir?.requireQrToken),
         customColumns: mergedCustomCols,
       });
-      showToast({ type: 'success', message: `Imported ${count} participants into Shivir roster.` });
+      showToast({
+        type: 'success',
+        message: blankCount > 0
+          ? `Imported ${count} rows into Shivir roster (${blankCount} blank/ID-only cards).`
+          : `Imported ${count} participants into Shivir roster.`,
+      });
       setRawExcelRows(null);
       setExcelHeaders([]);
     } catch (err) {
@@ -686,7 +692,9 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-2.5 font-medium text-slate-800">{r.fullName}</td>
+                    <td className="px-4 py-2.5 font-medium text-slate-800">
+                      {r.fullName || <span className="italic text-slate-400">Blank / Unassigned</span>}
+                    </td>
                     <td className="px-4 py-2.5">
                       {r.mandal ? <Badge tone="orange">{r.mandal}</Badge> : '—'}
                     </td>
