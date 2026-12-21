@@ -148,7 +148,8 @@ async function runSabhaDigest({ now = new Date(), force = false, weeksBack = DEF
           if (!mine.length) continue; // this mandal/area has no schedules in the window
           dd = narrow(data, mine);
         }
-        const scopeLabel = [scopedM && scopedM.join(' + '), scopedA && scopedA.join(' + ')].filter(Boolean).join(' · ');
+        const fmtList = (arr, plural) => (!arr || !arr.length ? '' : arr.length <= 2 ? arr.join(' + ') : `${arr.length} ${plural}`);
+        const scopeLabel = [fmtList(scopedM, 'mandals'), fmtList(scopedA, 'areas')].filter(Boolean).join(' · ');
         const { subject, html, text } = buildSabhaCoverageReport(dd, { ...opts, scopeLabel });
         /* eslint-disable no-await-in-loop */
         const res = await queueMail({

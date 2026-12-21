@@ -120,6 +120,12 @@ function table(headers, rows) {
  * @param {object} [opts] { forVolunteer: {id,name} } renders the single-volunteer
  *   variant instead of the org-wide leaderboard.
  */
+function summarizeScopeList(list, plural) {
+  if (!Array.isArray(list) || !list.length) return '';
+  if (list.length <= 2) return list.join(' + ');
+  return `${list.length} ${plural}`;
+}
+
 function buildDailyReport(stats, opts = {}) {
   const solo = opts.forVolunteer || null;
   // PHASE 52 — the mandal/area-scoped copy. Keep only the volunteers whose own
@@ -144,7 +150,10 @@ function buildDailyReport(stats, opts = {}) {
       Object.entries(r.statusCounts || {}).forEach(([k, n]) => { statusCounts[k] = (statusCounts[k] || 0) + n; });
     });
     stats = { ...stats, perVolunteer: rows, totals: { contacts, calls, statusCounts }, pending: { total: 0, unassignedBatches: 0 } };
-    const partsLabel = [scopeMandals && scopeMandals.join(' + '), scopeAreas && scopeAreas.join(' + ')].filter(Boolean).join(' · ');
+    const partsLabel = [
+      summarizeScopeList(scopeMandals, 'mandals'),
+      summarizeScopeList(scopeAreas, 'areas'),
+    ].filter(Boolean).join(' · ');
     scopeLabel = partsLabel ? ` · ${partsLabel}` : '';
   }
   const mine = solo ? (stats.perVolunteer.find((v) => v.volunteerId === solo.id) || null) : null;
@@ -550,7 +559,10 @@ function buildBirthdayReport(data, opts = {}) {
       return mOk && aOk;
     };
     data = { ...data, birthdays: (data.birthdays || []).filter(keep), anniversaries: (data.anniversaries || []).filter(keep) };
-    const partsLabel = [scopeMandals && scopeMandals.join(' + '), scopeAreas && scopeAreas.join(' + ')].filter(Boolean).join(' · ');
+    const partsLabel = [
+      summarizeScopeList(scopeMandals, 'mandals'),
+      summarizeScopeList(scopeAreas, 'areas'),
+    ].filter(Boolean).join(' · ');
     scopeLabel = partsLabel ? ` · ${partsLabel}` : '';
   }
   const heading = `Birthdays & anniversaries${scopeLabel} — ${data.dateLabel}`;
