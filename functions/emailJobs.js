@@ -1006,6 +1006,11 @@ exports.previewEmailRecipients = onCall({ region: REGION }, async (request) => {
 
 // NOTE: only Cloud Function definitions may be exported from a module that
 // index.js re-exports — the deploy step treats every export as a function and
-// chokes on a plain object. runDailyReport / runPostSabhaReports /
-// runBirthdaySummary therefore stay module-private; the callables above are the
-// supported way to trigger them by hand.
+// chokes on a plain object. index.js picks specific keys, and scheduledBatches.js
+// uses _runners to run these inside the 3 consolidated Cloud Scheduler jobs.
+exports._runners = {
+  runDailyReport,
+  runPostSabhaReports,
+  runSkBatchReports,
+  runBirthdaySummary,
+};

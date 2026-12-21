@@ -395,33 +395,36 @@ exports.scheduledSabhaReminder = onSchedule(
  * Bounded by MAX_CLEANUP_DELETES per run; the nightly cadence drains any backlog
  * over a few nights without one giant delete.
  */
+async function runNotificationCleanup() {
+  const settings = await getAppSettings();
+  const days = Number(settings.notificationRetentionDays) > 0 ? Number(settings.notificationRetentionDays) : 30;
+  const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+
+  const snap = await db.collectionGroup('inbox')
+    .where('seen', '==', true)
+    .where('createdAt', '<', cutoff)
+    .limit(MAX_CLEANUP_DELETES)
+    .get();
+
+  if (snap.empty) {
+    console.log(`[notify] cleanup: nothing seen and older than ${days} day(s).`);
+    return { deleted: 0 };
+  }
+
+  const refs = snap.docs.map((d) => d.ref);
+  for (let i = 0; i < refs.length; i += 450) {
+    const batch = db.batch();
+    refs.slice(i, i + 450).forEach((ref) => batch.delete(ref));
+    await batch.commit();
+  }
+
+  console.log(`[notify] cleanup: deleted ${refs.length} seen notification(s) older than ${days} day(s).`);
+  return { deleted: refs.length };
+}
+
 exports.scheduledNotificationCleanup = onSchedule(
   { ...SCHEDULE_OPTS, schedule: schedules.notificationCleanup || '45 2 * * *' },
-  async () => {
-    const settings = await getAppSettings();
-    const days = Number(settings.notificationRetentionDays) > 0 ? Number(settings.notificationRetentionDays) : 30;
-    const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
-
-    const snap = await db.collectionGroup('inbox')
-      .where('seen', '==', true)
-      .where('createdAt', '<', cutoff)
-      .limit(MAX_CLEANUP_DELETES)
-      .get();
-
-    if (snap.empty) {
-      console.log(`[notify] cleanup: nothing seen and older than ${days} day(s).`);
-      return;
-    }
-
-    const refs = snap.docs.map((d) => d.ref);
-    for (let i = 0; i < refs.length; i += 450) {
-      const batch = db.batch();
-      refs.slice(i, i + 450).forEach((ref) => batch.delete(ref));
-      await batch.commit();
-    }
-
-    console.log(`[notify] cleanup: deleted ${refs.length} seen notification(s) older than ${days} day(s).`);
-  },
+  runNotificationCleanup,
 );
 
 // ── Exports used by index.js ────────────────────────────────────────────────
@@ -431,4 +434,5 @@ module.exports = {
   onAttendanceMarked: exports.onAttendanceMarked,
   scheduledSabhaReminder: exports.scheduledSabhaReminder,
   scheduledNotificationCleanup: exports.scheduledNotificationCleanup,
+  runNotificationCleanup,
 };

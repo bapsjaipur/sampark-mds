@@ -51,6 +51,11 @@ const DEFAULT_APP_SETTINGS = {
   // Seen notifications older than this many days are swept nightly
   // (scheduledNotificationCleanup), keeping the per-user unread listener cheap.
   notificationRetentionDays: 30,
+
+  // Pause switches for the 3 consolidated scheduled jobs (Admin Tools -> Free Tier Usage).
+  pauseMorningBatch: false,
+  pauseNightlyBatch: false,
+  pauseSabhaTick: false,
 };
 
 /**

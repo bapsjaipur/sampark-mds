@@ -70,25 +70,14 @@ exports.denyPasswordRequest = require('./resetVolunteerPassword').denyPasswordRe
 // nothing leaves the building.
 // ─────────────────────────────────────────────────────────────────────────────
 const emailJobs = require('./emailJobs');
-exports.scheduledDailyReport = emailJobs.scheduledDailyReport;
-exports.scheduledPostSabhaReports = emailJobs.scheduledPostSabhaReports;
-exports.scheduledBirthdaySummary = emailJobs.scheduledBirthdaySummary;
 exports.sendManualEmail = emailJobs.sendManualEmail;
 exports.previewEmailRecipients = emailJobs.previewEmailRecipients;
 
-// ─────────────────────────────────────────────────────────────────────────────
-// PHASE 33 — recurring sabhas. Sunday 04:07 IST, materialises the next four
-// weeks of every active sabhaSchedules rule as ordinary events/{id} documents.
-// The All Area Sabhas screen has a button that does the same thing on demand;
-// both write the SAME derived id, so neither can duplicate the other's work.
-//
-// The digest is the other half: Monday 07:12 IST it reports on the weeks that
-// have finished — which area's sabha happened, which didn't, and who has now
-// missed two in a row. Generating the calendar is only useful if somebody is
-// told when the calendar and reality stop agreeing.
-// ─────────────────────────────────────────────────────────────────────────────
-exports.scheduledSabhaGeneration = require('./sabhaScheduler').scheduledSabhaGeneration;
-exports.scheduledSabhaDigest = require('./sabhaDigest').scheduledSabhaDigest;
+// Consolidated 3 scheduled jobs (fits within Google Cloud Scheduler's 3-job free tier)
+const scheduledBatches = require('./scheduledBatches');
+exports.scheduledMorningBatch = scheduledBatches.scheduledMorningBatch;
+exports.scheduledNightlyBatch = scheduledBatches.scheduledNightlyBatch;
+exports.scheduledSabhaTick = scheduledBatches.scheduledSabhaTick;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // PHASE 35 — birthday & anniversary reminders as a subscribable calendar feed.
@@ -98,7 +87,6 @@ exports.scheduledSabhaDigest = require('./sabhaDigest').scheduledSabhaDigest;
 // feed costs a handful of reads, not a full scan — see functions/calendarSync.js.
 // ─────────────────────────────────────────────────────────────────────────────
 const calendarSync = require('./calendarSync');
-exports.rebuildCalendarCache = calendarSync.rebuildCalendarCache;
 exports.calendarFeed = calendarSync.calendarFeed;
 exports.getMyCalendarFeed = calendarSync.getMyCalendarFeed;
 exports.rebuildCalendarCacheNow = calendarSync.rebuildCalendarCacheNow;
@@ -139,17 +127,7 @@ exports.disconnectGoogleCalendar = googleCalendar.disconnectGoogleCalendar;
 // Admin Tools → General settings. Scoped to one sabha's batches, claimed once per
 // event, read-frugal — see functions/outcomeCleanup.js.
 // ─────────────────────────────────────────────────────────────────────────────
-exports.scheduledOutcomeCleanup = require('./outcomeCleanup').scheduledOutcomeCleanup;
-
-// ─────────────────────────────────────────────────────────────────────────────
-// PHASE 50 — the Santo volunteer-birthday report. Each morning (~5 AM IST) a
-// Santo is emailed the day's birthdays/anniversaries of the KARYEKARS whose own
-// mandal is one of theirs (the mandals ticked in `programs` on the Santo's
-// record). Off by default (settings/email.autoSantoVolunteerBirthdayEnabled);
-// inert until a Santo has both a reportEmail and mandal(s). See
-// functions/santoReports.js.
-// ─────────────────────────────────────────────────────────────────────────────
-exports.scheduledSantoVolunteerBirthday = require('./santoReports').scheduledSantoVolunteerBirthday;
+// Outcome cleanup & Santo birthday now run inside scheduledBatches above.
 
 // ─────────────────────────────────────────────────────────────────────────────
 // PHASE 48 — the in-app notification bell. Auto-notifications on four events
@@ -162,7 +140,6 @@ exports.scheduledSantoVolunteerBirthday = require('./santoReports').scheduledSan
 const notifications = require('./notifications');
 exports.sendBulkNotification = notifications.sendBulkNotification;
 exports.onBatchAssigned = notifications.onBatchAssigned;
-exports.scheduledNotificationCleanup = notifications.scheduledNotificationCleanup;
 // PHASE 53 — COST. onAttendanceMarked fired on EVERY attendance document created
 // (3,366×/day in the billing data — ~95% of all function invocations, since one
 // 455-person sabha is 455 cold-started firings and only the first does anything,

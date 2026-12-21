@@ -27,7 +27,7 @@
 // 12:30 pm IST while the real allowance was nearly spent.
 // ─────────────────────────────────────────────────────────────────────────────
 import { useEffect, useMemo, useState } from 'react';
-import { Activity, RotateCcw, Info, Gauge } from 'lucide-react';
+import { Activity, RotateCcw, Info, Gauge, Clock, PauseCircle, PlayCircle, Loader2 } from 'lucide-react';
 import {
   FREE_TIER, quotaDay, getUsage, subscribeUsage, usagePct, resetUsage,
 } from '../../lib/usageMeter';
@@ -36,6 +36,9 @@ import { useVolunteers } from '../../hooks/useVolunteers';
 import { usePresence } from '../../hooks/usePresence';
 import { confirmDialog } from '../ui/ConfirmHost';
 import { useAuth } from '../../hooks/usePermissions';
+import { useSettings } from '../../hooks/useSettings';
+import { saveSettings } from '../../services/settingsService';
+import { useToast } from '../../contexts/ToastContext';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { cn } from '../../lib/cn';
@@ -71,10 +74,51 @@ function QuotaBar({ label, used, limit, hint }) {
   );
 }
 
+const SCHEDULED_BATCHES = [
+  {
+    key: 'pauseMorningBatch',
+    title: 'Morning Batch (6:05 AM IST daily)',
+    activeDesc: 'Sends daily Birthday & Santo Birthday emails, rebuilds calendar feed, cleans old read notifications, generates Sunday sabhas, and sends Monday Sabha Digest.',
+    pausedDesc: 'Skips all automatic 6:05 AM jobs (0 email/calendar work). Manual "Send now" buttons in Admin Tools still work.',
+  },
+  {
+    key: 'pauseNightlyBatch',
+    title: 'Nightly Calling Digest (10:05 PM IST daily)',
+    activeDesc: 'Sends the 10:05 PM Daily Calling Report when calls were logged that day.',
+    pausedDesc: 'Skips the nightly calling summary email. Calling logs and stats in the app are unaffected.',
+  },
+  {
+    key: 'pauseSabhaTick',
+    title: 'Sabha Tick (Every 2 hours)',
+    activeDesc: 'Sends Post-Sabha attendance reports, SK calling follow-up lists, and auto-clears call outcomes after sabhas finish.',
+    pausedDesc: 'Skips automatic post-sabha emails and auto-cleanup (ideal during weeks with no sabha).',
+  },
+];
+
 export default function FirestoreUsageTab() {
   const [usage, setUsage] = useState(getUsage);
   const [stores, setStores] = useState(() => sharedStores());
   const { volunteers } = useVolunteers();
+  const { settings: appSettings } = useSettings('app');
+  const { showToast } = useToast();
+  const [togglingKey, setTogglingKey] = useState(null);
+
+  async function toggleBatchPause(item) {
+    const currentlyPaused = Boolean(appSettings?.[item.key]);
+    const nextPaused = !currentlyPaused;
+    setTogglingKey(item.key);
+    try {
+      await saveSettings('app', { [item.key]: nextPaused }, volunteer?.id);
+      showToast({
+        type: 'success',
+        message: `${item.title.split(' (')[0]} ${nextPaused ? 'paused' : 'resumed'}.`,
+      });
+    } catch (err) {
+      showToast({ type: 'error', message: err?.message || 'Could not update schedule state.' });
+    } finally {
+      setTogglingKey(null);
+    }
+  }
   // PHASE 25 — each volunteer's own tally now rides on presence/{uid}, written by
   // the heartbeat, instead of the volunteer doc. The roster still supplies names.
   const { byId: presenceById } = usePresence();
@@ -239,6 +283,68 @@ export default function FirestoreUsageTab() {
             ))}
           </div>
         )}
+      </Card>
+
+      {/* ── Scheduled Automation Controls (3 consolidated jobs) ───────────── */}
+      <Card className="p-5">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+              <Clock className="h-4 w-4 text-orange-500" />
+              Scheduled Cloud Functions (3 Free-Tier Jobs)
+            </p>
+            <p className="mt-0.5 text-xs text-slate-500">
+              All scheduled tasks are combined into 3 jobs (within Google Cloud Scheduler&apos;s 3-job free tier). Pause any job here to stop its automatic runs and save Cloud Function CPU.
+            </p>
+          </div>
+        </div>
+        <div className="mt-4 space-y-2.5">
+          {SCHEDULED_BATCHES.map((item) => {
+            const paused = Boolean(appSettings?.[item.key]);
+            const busy = togglingKey === item.key;
+            return (
+              <div
+                key={item.key}
+                className={cn(
+                  'flex flex-col gap-3 rounded-xl border p-3.5 sm:flex-row sm:items-center sm:justify-between',
+                  paused ? 'border-amber-200 bg-amber-50/50' : 'border-slate-200 bg-white',
+                )}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-medium text-slate-900">{item.title}</p>
+                    <span
+                      className={cn(
+                        'rounded-full px-2 py-0.5 text-[11px] font-medium',
+                        paused ? 'bg-amber-100 text-amber-800' : 'bg-emerald-50 text-emerald-700',
+                      )}
+                    >
+                      {paused ? 'Paused' : 'Active'}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                    {paused ? item.pausedDesc : item.activeDesc}
+                  </p>
+                </div>
+                <Button
+                  variant={paused ? 'accent' : 'secondary'}
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => toggleBatchPause(item)}
+                  className="shrink-0"
+                >
+                  {busy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : paused ? (
+                    <><PlayCircle className="h-3.5 w-3.5" /> Resume</>
+                  ) : (
+                    <><PauseCircle className="h-3.5 w-3.5 text-amber-600" /> Pause</>
+                  )}
+                </Button>
+              </div>
+            );
+          })}
+        </div>
       </Card>
 
       {/* ── Open listeners ───────────────────────────────────────────────── */}
