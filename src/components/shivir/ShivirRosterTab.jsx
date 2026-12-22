@@ -69,6 +69,7 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
   // Single Walk-in / Edit Person Modal
   const [addOpen, setAddOpen] = useState(false);
   const [editingMemberId, setEditingMemberId] = useState(null);
+  const [addingNewZone, setAddingNewZone] = useState(false);
   const [newMember, setNewMember] = useState({
     uniqueId: '',
     fullName: '',
@@ -105,6 +106,21 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
     const set = new Set(roster.map((r) => r.mandal).filter(Boolean));
     return Array.from(set).sort();
   }, [roster]);
+
+  const zoneOptions = useMemo(
+    () => Array.from(new Set(roster.map((r) => String(r.zoneKshetra || '').trim()).filter(Boolean))).sort(),
+    [roster]
+  );
+
+  const blankRosterIds = useMemo(
+    () =>
+      roster
+        .filter((r) => !String(r.fullName || '').trim())
+        .map((r) => String(r.uniqueId || r.id).trim())
+        .filter(Boolean)
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+    [roster]
+  );
 
   const filteredRoster = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -442,8 +458,9 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
 
   const openAddPersonModal = () => {
     setEditingMemberId(null);
+    setAddingNewZone(zoneOptions.length === 0);
     setNewMember({
-      uniqueId: '',
+      uniqueId: blankRosterIds[0] || '',
       fullName: '',
       mandal: shivir?.mandals?.[0] || '',
       zoneKshetra: '',
@@ -457,6 +474,8 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
 
   const openEditPersonModal = (member) => {
     setEditingMemberId(member.uniqueId);
+    const curZone = String(member.zoneKshetra || '').trim();
+    setAddingNewZone(Boolean(curZone && !zoneOptions.includes(curZone)) || zoneOptions.length === 0);
     setNewMember({
       uniqueId: member.uniqueId || '',
       fullName: member.fullName || '',
@@ -793,7 +812,14 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
         <form onSubmit={handleAddSingle} className="space-y-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Unique ID *</label>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="block text-xs font-medium text-slate-600">Unique ID *</label>
+                {!editingMemberId && blankRosterIds.length > 0 && (
+                  <span className="text-[10px] font-semibold text-emerald-700">
+                    {blankRosterIds.length} blank card{blankRosterIds.length > 1 ? 's' : ''} ready
+                  </span>
+                )}
+              </div>
               <Input
                 value={newMember.uniqueId}
                 onChange={(e) => setNewMember({ ...newMember, uniqueId: e.target.value })}
@@ -801,6 +827,22 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
                 disabled={Boolean(editingMemberId)}
                 required
               />
+              {!editingMemberId && blankRosterIds.length > 0 && (
+                <Select
+                  value={blankRosterIds.includes(newMember.uniqueId.trim()) ? newMember.uniqueId.trim() : ''}
+                  onChange={(e) => {
+                    if (e.target.value) setNewMember({ ...newMember, uniqueId: e.target.value });
+                  }}
+                  className="mt-1.5 h-8 text-xs"
+                >
+                  <option value="">Pick from blank IDs ({blankRosterIds.length}) or type custom above…</option>
+                  {blankRosterIds.map((id) => (
+                    <option key={id} value={id}>
+                      {id} (Blank / Unassigned)
+                    </option>
+                  ))}
+                </Select>
+              )}
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-600">Full Name *</label>
@@ -825,14 +867,50 @@ export default function ShivirRosterTab({ shivir, roster, volunteer, canManage }
             )}
             {formCfg.showZone && (
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600">
-                  {formCfg.zoneLabel || 'Zone / Kshetra'}
-                </label>
-                <Input
-                  value={newMember.zoneKshetra}
-                  onChange={(e) => setNewMember({ ...newMember, zoneKshetra: e.target.value })}
-                  placeholder="e.g. Vaishali Nagar"
-                />
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="block text-xs font-medium text-slate-600">
+                    {formCfg.zoneLabel || 'Zone / Kshetra'}
+                  </label>
+                  {zoneOptions.length > 0 && addingNewZone && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingNewZone(false);
+                        setNewMember({ ...newMember, zoneKshetra: zoneOptions[0] || '' });
+                      }}
+                      className="text-[11px] font-medium text-orange-600 hover:text-orange-700"
+                    >
+                      Choose existing
+                    </button>
+                  )}
+                </div>
+                {zoneOptions.length > 0 && !addingNewZone ? (
+                  <Select
+                    value={zoneOptions.includes(newMember.zoneKshetra) ? newMember.zoneKshetra : ''}
+                    onChange={(e) => {
+                      if (e.target.value === '__new__') {
+                        setAddingNewZone(true);
+                        setNewMember({ ...newMember, zoneKshetra: '' });
+                      } else {
+                        setNewMember({ ...newMember, zoneKshetra: e.target.value });
+                      }
+                    }}
+                  >
+                    <option value="">Select {formCfg.zoneLabel || 'Zone'}…</option>
+                    {zoneOptions.map((z) => (
+                      <option key={z} value={z}>
+                        {z}
+                      </option>
+                    ))}
+                    <option value="__new__">+ Add New Zone…</option>
+                  </Select>
+                ) : (
+                  <Input
+                    value={newMember.zoneKshetra}
+                    onChange={(e) => setNewMember({ ...newMember, zoneKshetra: e.target.value })}
+                    placeholder="Type new zone (e.g. Vaishali Nagar)"
+                  />
+                )}
               </div>
             )}
             {formCfg.showSevaRole && (
