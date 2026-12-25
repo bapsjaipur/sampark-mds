@@ -160,6 +160,70 @@ function mapExcelRowToCue(rawRow, idx) {
   };
 }
 
+const MONTH_NAME_MAP = {
+  jan: 1, january: 1, जनवरी: 1,
+  feb: 2, february: 2, फरवरी: 2, फ़रवरी: 2,
+  mar: 3, march: 3, मार्च: 3,
+  apr: 4, april: 4, अप्रैल: 4,
+  may: 5, मई: 5,
+  jun: 6, june: 6, जून: 6,
+  jul: 7, july: 7, जुलाई: 7,
+  aug: 8, august: 8, अगस्त: 8,
+  sep: 9, sept: 9, september: 9, सितंबर: 9, सितम्बर: 9,
+  oct: 10, october: 10, अक्टूबर: 10,
+  nov: 11, november: 11, नवंबर: 11, नवम्बर: 11,
+  dec: 12, december: 12, दिसंबर: 12, दिसम्बर: 12,
+};
+
+function parseDaySortKey(eventDay) {
+  const s = String(eventDay || '').trim();
+  if (!s) return { type: 2, num: 0, text: '' };
+
+  // 1. ISO date YYYY-MM-DD
+  const iso = s.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (iso) {
+    return { type: 0, num: Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])), text: s };
+  }
+  // 2. DD/MM/YYYY or DD-MM-YYYY
+  const dmy = s.match(/(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})/);
+  if (dmy) {
+    const yr = Number(dmy[3]) < 100 ? 2000 + Number(dmy[3]) : Number(dmy[3]);
+    return { type: 0, num: Date.UTC(yr, Number(dmy[2]) - 1, Number(dmy[1])), text: s };
+  }
+  // 3. "25 दिसंबर 2026" or "25 Dec 2026"
+  const named = s.match(/(\d{1,2})\s+([^\s\d,-]+)(?:\s*,?\s*(\d{4}))?/i);
+  if (named) {
+    const mNum = MONTH_NAME_MAP[named[2].toLowerCase()];
+    if (mNum) {
+      const yr = named[3] ? Number(named[3]) : new Date().getFullYear();
+      return { type: 0, num: Date.UTC(yr, mNum - 1, Number(named[1])), text: s };
+    }
+  }
+  // 4. Hindi/English day ordinals ("प्रथम", "द्वितीय", "तृतीय", "Day 1", etc.)
+  const ordinals = [
+    [/प्रथम|पहला|\b1st\b/i, 1],
+    [/द्वितीय|दूसरा|\b2nd\b/i, 2],
+    [/तृतीय|तीसरा|\b3rd\b/i, 3],
+    [/चतुर्थ|चौथा|\b4th\b/i, 4],
+    [/पंचम|पांचवा|\b5th\b/i, 5],
+  ];
+  for (const [re, n] of ordinals) {
+    if (re.test(s)) return { type: 1, num: n, text: s };
+  }
+  const dayNum = s.match(/\d+/);
+  if (dayNum) return { type: 1, num: Number(dayNum[0]), text: s };
+
+  return { type: 2, num: 0, text: s };
+}
+
+function compareEventDays(aDay, bDay) {
+  const a = parseDaySortKey(aDay);
+  const b = parseDaySortKey(bDay);
+  if (a.type !== b.type) return a.type - b.type;
+  if (a.num !== b.num) return a.num - b.num;
+  return a.text.localeCompare(b.text, undefined, { numeric: true });
+}
+
 export default function ShivirAgendaTab({ shivir, sessions, agenda, canManage }) {
   const { showToast } = useToast();
   const fileInputRef = useRef(null);
@@ -177,7 +241,7 @@ export default function ShivirAgendaTab({ shivir, sessions, agenda, canManage })
 
   const daysList = useMemo(() => {
     const s = new Set(agenda.map((a) => a.eventDay).filter(Boolean));
-    return Array.from(s).sort();
+    return Array.from(s).sort(compareEventDays);
   }, [agenda]);
 
   const sortedAgenda = useMemo(() => {
@@ -185,8 +249,11 @@ export default function ShivirAgendaTab({ shivir, sessions, agenda, canManage })
       .filter((a) => dayFilter === 'all' || a.eventDay === dayFilter)
       .slice()
       .sort((a, b) => {
-        const d = String(a.eventDay || '').localeCompare(String(b.eventDay || ''));
+        const d = compareEventDays(a.eventDay, b.eventDay);
         if (d !== 0) return d;
+        const ta = timeToMins(a.startTime);
+        const tb = timeToMins(b.startTime);
+        if (ta !== null && tb !== null && ta !== tb) return ta - tb;
         const o = (Number(a.order) || 0) - (Number(b.order) || 0);
         if (o !== 0) return o;
         return String(a.startTime || '').localeCompare(String(b.startTime || ''));
