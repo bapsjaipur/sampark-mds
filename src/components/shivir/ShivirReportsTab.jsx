@@ -43,25 +43,104 @@ function buildTimeBuckets(records, bucketMins = 15) {
   });
 }
 
+function hasNonLatin(str) {
+  return /[^\x00-\xFF]/.test(String(str || ''));
+}
+
+function renderUnicodePng(text, { fontSizePt = 10, color = '#0f172a', bold = false, bg = null } = {}) {
+  const scale = 4; // ~384 DPI crisp output
+  const pxSize = fontSizePt * 1.333 * scale;
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  const fontSpec = `${bold ? 'bold ' : ''}${pxSize}px "Noto Sans Devanagari", "Nirmala UI", "Kohinoor Devanagari", system-ui, sans-serif`;
+  ctx.font = fontSpec;
+  const metrics = ctx.measureText(String(text || ''));
+  const padX = 2 * scale;
+  const wPx = Math.max(10, Math.ceil(metrics.width + padX * 2));
+  const hPx = Math.ceil(pxSize * 1.45);
+  canvas.width = wPx;
+  canvas.height = hPx;
+
+  if (bg) {
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, wPx, hPx);
+  }
+  ctx.font = fontSpec;
+  ctx.fillStyle = color;
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(text || ''), padX, hPx / 2);
+
+  const pxPerMm = (96 / 25.4) * scale;
+  return {
+    dataUrl: canvas.toDataURL('image/png'),
+    wMm: wPx / pxPerMm,
+    hMm: hPx / pxPerMm,
+  };
+}
+
+function drawSmartText(doc, text, x, y, { fontSizePt = 10, colorRgb = [15, 23, 42], bold = false, maxWidthMm = 180 } = {}) {
+  const str = String(text || '');
+  if (!hasNonLatin(str)) {
+    doc.setFontSize(fontSizePt);
+    doc.setFont(undefined, bold ? 'bold' : 'normal');
+    doc.setTextColor(...colorRgb);
+    doc.text(str, x, y);
+    return;
+  }
+  const colorHex = `#${colorRgb.map((c) => Number(c).toString(16).padStart(2, '0')).join('')}`;
+  const { dataUrl, wMm, hMm } = renderUnicodePng(str, { fontSizePt, color: colorHex, bold });
+  const scaleDown = wMm > maxWidthMm ? maxWidthMm / wMm : 1;
+  const finalW = wMm * scaleDown;
+  const finalH = hMm * scaleDown;
+  doc.addImage(dataUrl, 'PNG', x - 0.5, y - finalH * 0.68, finalW, finalH);
+}
+
+const UNICODE_TABLE_HOOKS = {
+  didParseCell(data) {
+    if (data.section === 'body' && hasNonLatin(data.cell.text?.join(' '))) {
+      data.cell.rawUnicodeText = data.cell.text.join(' ');
+      data.cell.text = [''];
+    }
+  },
+  didDrawCell(data) {
+    if (data.section === 'body' && data.cell.rawUnicodeText) {
+      const cell = data.cell;
+      const pad = 1.5;
+      drawSmartText(data.doc, cell.rawUnicodeText, cell.x + pad, cell.y + cell.height / 2 + 1, {
+        fontSizePt: cell.styles?.fontSize || 8,
+        colorRgb: [15, 23, 42],
+        maxWidthMm: Math.max(10, cell.width - pad * 2),
+      });
+    }
+  },
+};
+
 function drawHeaderBanner(doc, title, subtitle, metaLine) {
   doc.setFillColor(15, 23, 42);
   doc.rect(0, 0, 210, 32, 'F');
   doc.setFillColor(234, 88, 12);
   doc.rect(0, 30, 210, 2, 'F');
 
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(14);
-  doc.setFont(undefined, 'bold');
-  doc.text(String(title || 'Shivir Report'), 14, 12);
+  drawSmartText(doc, String(title || 'Shivir Report'), 14, 12, {
+    fontSizePt: 14,
+    colorRgb: [255, 255, 255],
+    bold: true,
+    maxWidthMm: 182,
+  });
 
-  doc.setFontSize(9.5);
-  doc.setFont(undefined, 'normal');
-  doc.setTextColor(253, 186, 116);
-  doc.text(String(subtitle || ''), 14, 19);
+  drawSmartText(doc, String(subtitle || ''), 14, 19.5, {
+    fontSizePt: 9.5,
+    colorRgb: [253, 186, 116],
+    bold: false,
+    maxWidthMm: 182,
+  });
 
-  doc.setFontSize(8);
-  doc.setTextColor(203, 213, 225);
-  doc.text(String(metaLine || ''), 14, 26);
+  drawSmartText(doc, String(metaLine || ''), 14, 26, {
+    fontSizePt: 8,
+    colorRgb: [203, 213, 225],
+    bold: false,
+    maxWidthMm: 182,
+  });
   doc.setTextColor(15, 23, 42);
 }
 
@@ -558,6 +637,7 @@ export default function ShivirReportsTab({ shivir, sessions, roster, mergedAtten
       }),
       styles: { fontSize: 8 },
       headStyles: { fillColor: [234, 88, 12] },
+      ...UNICODE_TABLE_HOOKS,
     });
     y = (doc.lastAutoTable?.finalY || y) + 8;
 
