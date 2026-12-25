@@ -1,8 +1,11 @@
 // src/components/shivir/ShivirDashboardTab.jsx
 import { useState, useMemo, useEffect } from 'react';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import {
   Users, UserCheck, CalendarCheck, Percent, Search,
   Check, Minus, UserX, Layers, MapPin, Filter, MessageCircle, GitCompare, Activity, PackageCheck,
+  Download, ChevronLeft, ChevronRight,
 } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { Badge } from '../ui/Badge';
@@ -56,6 +59,9 @@ export default function ShivirDashboardTab({ shivir, shivirs = [], sessions, ros
   const [sessionFocus, setSessionFocus] = useState(() => sessions.find((s) => s.isActive)?.id || sessions[0]?.id || 'all');
   const [absenteeOnly, setAbsenteeOnly] = useState(false);
   const [search, setSearch] = useState('');
+  const [matrixPage, setMatrixPage] = useState(1);
+  const [matrixPageSize, setMatrixPageSize] = useState(50);
+  const [pageJump, setPageJump] = useState('1');
 
   useEffect(() => {
     const active = sessions.find((s) => s.isActive) || sessions[0];
@@ -182,6 +188,31 @@ export default function ShivirDashboardTab({ shivir, shivirs = [], sessions, ros
     });
   }, [roster, mandalFilter, zoneFilter, roleFilter, absenteeOnly, sessionFocus, activeSession, attendanceBySession, search]);
 
+  const totalMatrixPages = Math.max(1, Math.ceil(filteredRoster.length / matrixPageSize));
+
+  useEffect(() => {
+    setMatrixPage(1);
+    setPageJump('1');
+  }, [mandalFilter, zoneFilter, roleFilter, gateFilter, absenteeOnly, sessionFocus, search, matrixPageSize]);
+
+  useEffect(() => {
+    if (matrixPage > totalMatrixPages) {
+      setMatrixPage(totalMatrixPages);
+      setPageJump(String(totalMatrixPages));
+    }
+  }, [matrixPage, totalMatrixPages]);
+
+  const paginatedRoster = useMemo(() => {
+    const start = (matrixPage - 1) * matrixPageSize;
+    return filteredRoster.slice(start, start + matrixPageSize);
+  }, [filteredRoster, matrixPage, matrixPageSize]);
+
+  const goToMatrixPage = (p) => {
+    const clamped = Math.max(1, Math.min(totalMatrixPages, Number(p) || 1));
+    setMatrixPage(clamped);
+    setPageJump(String(clamped));
+  };
+
   // Summary KPIs
   const totalRegistered = roster.length;
   const totalUniquePresent = useMemo(() => {
@@ -265,6 +296,95 @@ export default function ShivirDashboardTab({ shivir, shivirs = [], sessions, ros
     const pct = roster.length ? Math.round((collected / roster.length) * 100) : 0;
     return { collected, total: roster.length, pct, label: shivir.kitLabel || 'Shivir Kit / Coupon' };
   }, [roster, shivir?.enableKitDistribution, shivir?.kitLabel]);
+
+  const downloadGroupPDF = (groupType, groupName) => {
+    const targetSid = sessionFocus !== 'all' ? sessionFocus : activeSession?.id;
+    const targetSess = sessions.find((s) => s.id === targetSid);
+    const members = roster.filter((r) =>
+      groupType === 'mandal' ? r.mandal === groupName : r.zoneKshetra === groupName
+    );
+    const attByUid = new Map();
+    for (const a of mergedAttendance) {
+      if (targetSid && a.sessionId !== targetSid) continue;
+      const uid = String(a.uniqueId || '').trim().toUpperCase();
+      if (uid && !attByUid.has(uid)) attByUid.set(uid, a);
+    }
+
+    const absentRows = [];
+    const presentRows = [];
+    for (const r of members) {
+      const uid = String(r.uniqueId || '').trim().toUpperCase();
+      const rec = attByUid.get(uid);
+      if (rec) {
+        presentRows.push([
+          r.uniqueId,
+          r.fullName || '—',
+          groupType === 'mandal' ? (r.zoneKshetra || '—') : (r.mandal || '—'),
+          r.mobileNo || '—',
+          rec.clientTimestamp ? new Date(rec.clientTimestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—',
+          rec.gateName || '—',
+        ]);
+      } else {
+        absentRows.push([
+          r.uniqueId,
+          r.fullName || '—',
+          groupType === 'mandal' ? (r.zoneKshetra || '—') : (r.mandal || '—'),
+          r.sevaRole || '—',
+          r.mobileNo || '—',
+        ]);
+      }
+    }
+
+    const pct = members.length ? Math.round((presentRows.length / members.length) * 100) : 0;
+    const doc = new jsPDF();
+    doc.setFillColor(15, 23, 42);
+    doc.rect(0, 0, 210, 28, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(14);
+    doc.text(`${groupType === 'mandal' ? 'Mandal' : 'Zone / Kshetra'}: ${groupName}`, 14, 12);
+    doc.setFontSize(9);
+    doc.text(
+      `${shivir?.title || 'Shivir'} (${shivir?.year || ''}) · ${targetSess ? `${targetSess.sessionId} (${targetSess.sessionName})` : 'All Sessions'}`,
+      14,
+      19
+    );
+    doc.text(
+      `Total: ${members.length}   |   Present: ${presentRows.length} (${pct}%)   |   Not Present: ${absentRows.length}`,
+      14,
+      25
+    );
+    doc.setTextColor(15, 23, 42);
+
+    let nextY = 34;
+    doc.setFontSize(11);
+    doc.setTextColor(190, 18, 60);
+    doc.text(`Not Present / Absentee List (${absentRows.length})`, 14, nextY);
+    doc.setTextColor(15, 23, 42);
+    autoTable(doc, {
+      startY: nextY + 3,
+      head: [['Unique ID', 'Full Name', groupType === 'mandal' ? 'Zone' : 'Mandal', 'Seva Role', 'Mobile']],
+      body: absentRows.length ? absentRows : [['—', 'All members are present!', '—', '—', '—']],
+      styles: { fontSize: 8 },
+      headStyles: { fillColor: [225, 29, 72] },
+    });
+
+    nextY = (doc.lastAutoTable?.finalY || nextY + 10) + 10;
+    doc.setFontSize(11);
+    doc.setTextColor(4, 120, 87);
+    doc.text(`Present List (${presentRows.length})`, 14, nextY);
+    doc.setTextColor(15, 23, 42);
+    autoTable(doc, {
+      startY: nextY + 3,
+      head: [['Unique ID', 'Full Name', groupType === 'mandal' ? 'Zone' : 'Mandal', 'Mobile', 'Time', 'Gate']],
+      body: presentRows.length ? presentRows : [['—', 'No one marked present yet.', '—', '—', '—', '—']],
+      styles: { fontSize: 8 },
+      headStyles: { fillColor: [5, 150, 105] },
+    });
+
+    const safeName = String(groupName || 'Group').replace(/[^a-zA-Z0-9_-]/g, '_');
+    doc.save(`Shivir_${shivir?.year || ''}_${groupType}_${safeName}.pdf`);
+    showToast({ type: 'success', message: `Downloaded ${groupName} PDF (${absentRows.length} absent, ${presentRows.length} present).` });
+  };
 
   const toggleMatrixAttendance = async (person, session, isCurrentlyPresent) => {
     if (!canMark) return;
@@ -438,11 +558,21 @@ export default function ShivirDashboardTab({ shivir, shivirs = [], sessions, ros
             <div className="space-y-2.5">
               {mandalStats.map((m) => (
                 <div key={m.name} className="text-xs">
-                  <div className="flex justify-between font-medium text-slate-700">
-                    <span>{m.name}</span>
-                    <span>
-                      {m.present} / {m.total} ({m.pct}%)
-                    </span>
+                  <div className="flex items-center justify-between gap-2 font-medium text-slate-700">
+                    <span className="truncate">{m.name}</span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span>
+                        {m.present} / {m.total} ({m.pct}%)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => downloadGroupPDF('mandal', m.name)}
+                        title={`Download ${m.name} Present & Absent PDF`}
+                        className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 hover:border-orange-300 hover:text-orange-700"
+                      >
+                        <Download className="h-2.5 w-2.5" /> PDF
+                      </button>
+                    </div>
                   </div>
                   <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-100">
                     <div className="h-full rounded-full bg-orange-500" style={{ width: `${m.pct}%` }} />
@@ -463,11 +593,21 @@ export default function ShivirDashboardTab({ shivir, shivirs = [], sessions, ros
             <div className="max-h-52 space-y-2.5 overflow-y-auto pr-1">
               {zoneStats.map((z) => (
                 <div key={z.name} className="text-xs">
-                  <div className="flex justify-between font-medium text-slate-700">
-                    <span>{z.name}</span>
-                    <span>
-                      {z.present} / {z.total} ({z.pct}%)
-                    </span>
+                  <div className="flex items-center justify-between gap-2 font-medium text-slate-700">
+                    <span className="truncate">{z.name}</span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span>
+                        {z.present} / {z.total} ({z.pct}%)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => downloadGroupPDF('zone', z.name)}
+                        title={`Download ${z.name} Present & Absent PDF`}
+                        className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 hover:border-sky-300 hover:text-sky-700"
+                      >
+                        <Download className="h-2.5 w-2.5" /> PDF
+                      </button>
+                    </div>
                   </div>
                   <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-100">
                     <div className="h-full rounded-full bg-sky-500" style={{ width: `${z.pct}%` }} />
@@ -636,7 +776,7 @@ export default function ShivirDashboardTab({ shivir, shivirs = [], sessions, ros
                   </td>
                 </tr>
               ) : (
-                filteredRoster.slice(0, 200).map((r) => {
+                paginatedRoster.map((r) => {
                   const uid = String(r.uniqueId).toUpperCase();
                   let attendedCount = 0;
                   const targetSessionObj =
@@ -708,10 +848,67 @@ export default function ShivirDashboardTab({ shivir, shivirs = [], sessions, ros
               )}
             </tbody>
           </table>
-          {filteredRoster.length > 200 && (
-            <p className="border-t border-slate-100 bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
-              Showing first 200 of {filteredRoster.length} participants. Use search/filters or Export Reports for full list.
-            </p>
+          {filteredRoster.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 bg-slate-50/70 px-3 py-2.5 text-xs">
+              <div className="flex items-center gap-2 text-slate-600">
+                <span>
+                  Showing{' '}
+                  <strong>
+                    {(matrixPage - 1) * matrixPageSize + 1}–{Math.min(matrixPage * matrixPageSize, filteredRoster.length)}
+                  </strong>{' '}
+                  of <strong>{filteredRoster.length}</strong>
+                </span>
+                <select
+                  value={matrixPageSize}
+                  onChange={(e) => setMatrixPageSize(Number(e.target.value))}
+                  className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700"
+                  title="Rows per page"
+                >
+                  <option value={25}>25 / page</option>
+                  <option value={50}>50 / page</option>
+                  <option value={100}>100 / page</option>
+                  <option value={200}>200 / page</option>
+                </select>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={matrixPage <= 1}
+                  onClick={() => goToMatrixPage(matrixPage - 1)}
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" /> Prev
+                </Button>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    goToMatrixPage(pageJump);
+                  }}
+                  className="flex items-center gap-1.5 px-1 text-slate-600"
+                >
+                  <span>Page</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={totalMatrixPages}
+                    value={pageJump}
+                    onChange={(e) => setPageJump(e.target.value)}
+                    onBlur={() => goToMatrixPage(pageJump)}
+                    className="h-7 w-12 rounded-md border border-slate-200 bg-white text-center text-xs font-semibold text-slate-800"
+                  />
+                  <span>of {totalMatrixPages}</span>
+                </form>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={matrixPage >= totalMatrixPages}
+                  onClick={() => goToMatrixPage(matrixPage + 1)}
+                >
+                  Next <ChevronRight className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            </div>
           )}
         </div>
       </Card>

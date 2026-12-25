@@ -123,6 +123,16 @@ function parseExcelTime(val) {
   return s;
 }
 
+function normalizeSessionId(val) {
+  let s = String(val || '').trim();
+  if (!s) return '';
+  // Convert Devanagari digits ०-९ to 0-9
+  s = s.replace(/[\u0966-\u096F]/g, (ch) => String(ch.charCodeAt(0) - 0x0966));
+  // Convert Hindi session prefix स1 -> S1
+  s = s.replace(/^स\s*/i, 'S');
+  return s;
+}
+
 function mapExcelRowToCue(rawRow, idx) {
   const norm = {};
   for (const [k, v] of Object.entries(rawRow || {})) {
@@ -146,7 +156,7 @@ function mapExcelRowToCue(rawRow, idx) {
 
   return {
     eventDay: pick('eventday', 'day', 'date') || 'Day 1',
-    sessionId: pick('sessionid', 'session', 'sessioncode'),
+    sessionId: normalizeSessionId(pick('sessionid', 'session', 'sessioncode')),
     startTime: parseExcelTime(pickRaw('starttime', 'start', 'from', 'timefrom')),
     endTime: parseExcelTime(pickRaw('endtime', 'end', 'to', 'timeto')),
     title: pick('segmenttitle', 'title', 'segment', 'program', 'topic', 'agendaitem', 'cue'),
@@ -459,7 +469,7 @@ export default function ShivirAgendaTab({ shivir, sessions, agenda, canManage })
     }
 
     const rows = sortedAgenda.map((item) => ({
-      daySession: `${item.eventDay || 'Day 1'}${item.sessionId ? `\n[${item.sessionId}]` : ''}`,
+      daySession: `${item.eventDay || 'Day 1'}${item.sessionId ? `\n[${normalizeSessionId(item.sessionId)}]` : ''}`,
       timing: `${item.startTime || '—'}\nto\n${item.endTime || '—'}`,
       program: [
         item.title,
@@ -562,7 +572,7 @@ export default function ShivirAgendaTab({ shivir, sessions, agenda, canManage })
     const rows = sortedAgenda.map((a, idx) => ({
       'Order': idx + 1,
       'Event Day': a.eventDay || 'Day 1',
-      'Session ID': a.sessionId || '',
+      'Session ID': normalizeSessionId(a.sessionId),
       'Start Time': a.startTime || '',
       'End Time': a.endTime || '',
       'Segment / Title': a.title || '',
@@ -778,7 +788,7 @@ export default function ShivirAgendaTab({ shivir, sessions, agenda, canManage })
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge tone="slate">{item.eventDay || 'Day 1'}</Badge>
-                      {item.sessionId && <Badge tone="orange">{item.sessionId}</Badge>}
+                      {item.sessionId && <Badge tone="orange">{normalizeSessionId(item.sessionId)}</Badge>}
                       <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700">
                         <Clock className="h-3.5 w-3.5 text-slate-400" />
                         {item.startTime || '—'} – {item.endTime || '—'}
